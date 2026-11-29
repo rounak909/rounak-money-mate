@@ -142,7 +142,7 @@ export function MonthlyPnlView() {
       <header className="flex flex-col gap-3 border-b border-ivory-border pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <LuxuryBadge variant="burnt">Step 9 • Plus vs Minus P&amp;L</LuxuryBadge>
+            <LuxuryBadge variant="burnt">Plus vs Minus P&amp;L</LuxuryBadge>
             <LuxuryBadge variant="black">
               Inspecting: {selectedMonth.label}
             </LuxuryBadge>

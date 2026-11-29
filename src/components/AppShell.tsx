@@ -57,12 +57,6 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-const LOCKED_PALETTE = [
-  { name: "Burnt Orange", hex: "#D5360C", swatchClass: "bg-burnt" },
-  { name: "Warm Ivory", hex: "#E6D5BD", swatchClass: "bg-ivory" },
-  { name: "Soft Black", hex: "#101010", swatchClass: "bg-soft-black border border-soft-black-border" },
-];
-
 export interface AppShellProps {
   activeTab: NavTabId;
   onTabChange: (tab: NavTabId) => void;
@@ -156,34 +150,6 @@ export function AppShell({ activeTab, onTabChange, children }: AppShellProps) {
               );
             })}
           </nav>
-        </div>
-
-        {/* Locked Palette Reference Strip */}
-        <div className="rounded-2xl bg-soft-black-card border border-soft-black-border p-3.5">
-          <p className="text-[10px] font-semibold tracking-widest uppercase text-ivory-border/65 mb-2.5">
-            Locked Editorial Palette
-          </p>
-          <div className="space-y-2">
-            {LOCKED_PALETTE.map((token) => (
-              <div
-                key={token.hex}
-                className="flex items-center justify-between text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`h-3.5 w-3.5 shrink-0 rounded-full ${token.swatchClass}`}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate text-ivory-light/90">
-                    {token.name}
-                  </span>
-                </div>
-                <span className="font-mono text-[11px] text-ivory-border/70">
-                  {token.hex}
-                </span>
-              </div>
-            ))}
-          </div>
         </div>
       </aside>
 

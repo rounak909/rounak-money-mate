@@ -148,7 +148,7 @@ export function AccountsView() {
       <header className="flex flex-col gap-3 border-b border-ivory-border pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <LuxuryBadge variant="burnt">Step 7 • Instruments</LuxuryBadge>
+            <LuxuryBadge variant="burnt">Instruments &amp; Credit Lines</LuxuryBadge>
             <LuxuryBadge variant="black">
               {state.bankAccounts.length} Banks • {state.creditCards.length} Cards •{" "}
               {state.bnplApps.length} BNPL

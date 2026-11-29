@@ -217,7 +217,7 @@ export function BudgetsView() {
       <header className="flex flex-col gap-3 border-b border-ivory-border pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <LuxuryBadge variant="burnt">Step 8 • IST Allowance Grid</LuxuryBadge>
+            <LuxuryBadge variant="burnt">IST Allowance Grid</LuxuryBadge>
             <LuxuryBadge variant="black">
               Day {dailyAllowance.dayOfMonth} of {dailyAllowance.daysInMonth} •{" "}
               {dailyAllowance.currentMonthKey}

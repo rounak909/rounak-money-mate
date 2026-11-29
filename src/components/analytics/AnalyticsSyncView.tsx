@@ -491,7 +491,7 @@ export function AnalyticsSyncView() {
       <header className="flex flex-col gap-3 border-b border-ivory-border pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <LuxuryBadge variant="burnt">Step 10 • Analytics &amp; Sync</LuxuryBadge>
+            <LuxuryBadge variant="burnt">Analytics &amp; Sync</LuxuryBadge>
             <LuxuryBadge variant="black">
               {state.transactions.length} Ledger Entries
             </LuxuryBadge>
