@@ -1,0 +1,830 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  applyTransactionToInstruments,
+  computeBankAccountBalance,
+  computeDailyAllowance,
+  computeTotalLiquidBalance,
+  create10kDemoState,
+  createDefaultZeroState,
+  getISTDateParts,
+  getMergedMonthlyPnl,
+} from "@/lib/financeEngine";
+import { generateId } from "@/lib/id";
+import { parseIndianFinanceSms, type ParsedSmsResult } from "@/lib/smsParser";
+import type {
+  BankAccount,
+  BnplApp,
+  CreditCard,
+  DailyAllowanceConfig,
+  DailyAllowanceSummary,
+  InstrumentType,
+  MoneyMateState,
+  MonthlyPnlRecord,
+  RecurringBill,
+  Transaction,
+  TransactionCategory,
+  TransactionType,
+} from "@/types/finance";
+
+export const STORAGE_KEY = "money_mate_rounak_v1";
+
+// Fixed deterministic reference date for SSR/initial render to keep Next.js prerendering hydration-safe.
+const SSR_FALLBACK_DATE = new Date("2026-11-30T00:25:00+05:30");
+const SSR_SEED_STATE: MoneyMateState = createDefaultZeroState(SSR_FALLBACK_DATE);
+
+export interface NewTransactionInput {
+  type: TransactionType;
+  merchant: string;
+  amount: number;
+  baseAmount?: number;
+  feeOrTaxAmount?: number;
+  feeLabel?: string;
+  category: TransactionCategory | string;
+  instrumentType: InstrumentType;
+  instrumentId: string;
+  instrumentName?: string;
+  sourceBankAccountId?: string;
+  timestamp?: string;
+  ref?: string;
+  autoCaptured?: boolean;
+  sourceSms?: string;
+}
+
+export interface AddIncomeInput {
+  merchant: string;
+  amount: number;
+  bankAccountId?: string;
+  category?: TransactionCategory | string;
+  timestamp?: string;
+  ref?: string;
+}
+
+export interface LogRepaymentInput {
+  instrumentType: "CC" | "BNPL";
+  instrumentId: string;
+  /** Principal amount paid toward the card or BNPL used balance. */
+  amount: number;
+  /** Optional late fee or processing charge billed alongside repayment. */
+  feeOrTaxAmount?: number;
+  feeLabel?: string;
+  sourceBankAccountId?: string;
+  note?: string;
+}
+
+export interface UpdateConfigInput extends Partial<DailyAllowanceConfig> {
+  openingBalance?: number;
+  bankAccountId?: string;
+}
+
+export interface MoneyMateContextValue {
+  state: MoneyMateState;
+  isHydrated: boolean;
+  liquidBankBalance: number;
+  bankBalancesById: Record<string, number>;
+  dailyAllowance: DailyAllowanceSummary;
+  monthlyPnl: MonthlyPnlRecord[];
+  addTransaction: (input: NewTransactionInput) => Transaction;
+  deleteTransaction: (id: string) => void;
+  addIncome: (input: AddIncomeInput) => Transaction;
+  logRepayment: (input: LogRepaymentInput) => Transaction;
+  updateConfig: (patch: UpdateConfigInput) => void;
+  updateBankAccount: (id: string, updates: Partial<Omit<BankAccount, "id">>) => void;
+  addBankAccount: (account: Omit<BankAccount, "id">) => BankAccount;
+  updateCreditCard: (id: string, updates: Partial<Omit<CreditCard, "id">>) => void;
+  addCreditCard: (card: Omit<CreditCard, "id">) => CreditCard;
+  updateBnplApp: (id: string, updates: Partial<Omit<BnplApp, "id">>) => void;
+  addBnplApp: (app: Omit<BnplApp, "id">) => BnplApp;
+  addRecurringBill: (bill: Omit<RecurringBill, "id">) => RecurringBill;
+  deleteRecurringBill: (id: string) => void;
+  markRecurringBillPaid: (
+    id: string,
+    logTransaction?: boolean,
+  ) => { bill?: RecurringBill; transaction?: Transaction };
+  parseAndAddSms: (
+    rawSms: string,
+  ) => ParsedSmsResult & { addedTransaction?: Transaction };
+  syncWebhookQueue: () => Promise<{
+    syncedCount: number;
+    transactions: Transaction[];
+  }>;
+  resetTo10kDemo: () => void;
+  clearDemoTransactions: () => void;
+  exportBackupJson: () => string;
+  importBackupJson: (jsonText: string) => { success: boolean; error?: string };
+}
+
+const MoneyMateContext = createContext<MoneyMateContextValue | null>(null);
+
+function isValidMoneyMateState(candidate: unknown): candidate is MoneyMateState {
+  if (!candidate || typeof candidate !== "object") return false;
+  const obj = candidate as Record<string, unknown>;
+  return (
+    Array.isArray(obj.bankAccounts) &&
+    Array.isArray(obj.creditCards) &&
+    Array.isArray(obj.bnplApps) &&
+    Array.isArray(obj.transactions) &&
+    typeof obj.dailyConfig === "object" &&
+    obj.dailyConfig !== null
+  );
+}
+
+// Module-level external store backed by localStorage for hydration-safe React 19 sync.
+let clientStateCache: MoneyMateState | null = null;
+let clientReferenceDate: Date = SSR_FALLBACK_DATE;
+const listeners = new Set<() => void>();
+
+function notifyListeners(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function readClientState(): MoneyMateState {
+  if (clientStateCache !== null) {
+    return clientStateCache;
+  }
+
+  clientReferenceDate = new Date();
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed: unknown = JSON.parse(saved);
+      if (isValidMoneyMateState(parsed)) {
+        clientStateCache = parsed;
+        return clientStateCache;
+      }
+    }
+  } catch {
+    // Fall back to fresh starter state if localStorage is unavailable or malformed.
+  }
+
+  clientStateCache = createDefaultZeroState(clientReferenceDate);
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clientStateCache));
+  } catch {
+    // Ignore storage quota errors cleanly.
+  }
+  return clientStateCache;
+}
+
+function updateClientState(
+  updater: (prev: MoneyMateState) => MoneyMateState,
+): void {
+  const prev = readClientState();
+  const next = updater(prev);
+  clientStateCache = next;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors cleanly.
+  }
+  notifyListeners();
+}
+
+function subscribeStore(listener: () => void): () => void {
+  listeners.add(listener);
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY) {
+      clientStateCache = null;
+      listener();
+    }
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+
+  return () => {
+    listeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+function getClientSnapshot(): MoneyMateState {
+  return readClientState();
+}
+
+function getServerSnapshot(): MoneyMateState {
+  return SSR_SEED_STATE;
+}
+
+const emptySubscribe = () => () => {};
+
+function resolveInstrumentName(
+  state: MoneyMateState,
+  instrumentType: InstrumentType,
+  instrumentId: string,
+): string {
+  if (instrumentType === "BANK") {
+    const bank = state.bankAccounts.find((b) => b.id === instrumentId);
+    return bank ? `${bank.name} •• ${bank.last4}` : "Linked Bank Account";
+  }
+  if (instrumentType === "CC") {
+    const card = state.creditCards.find((c) => c.id === instrumentId);
+    return card ? `${card.name} •• ${card.last4}` : "Credit Card";
+  }
+  const bnpl = state.bnplApps.find((a) => a.id === instrumentId);
+  return bnpl ? bnpl.name : "BNPL Credit Line";
+}
+
+function buildTransactionFromInput(
+  state: MoneyMateState,
+  input: NewTransactionInput,
+): Transaction {
+  const totalAmount = Math.max(0, Math.round(input.amount * 100) / 100);
+  const fee = Math.max(
+    0,
+    Math.min(totalAmount, Math.round((input.feeOrTaxAmount ?? 0) * 100) / 100),
+  );
+  const base =
+    input.baseAmount !== undefined
+      ? Math.max(0, Math.round(input.baseAmount * 100) / 100)
+      : Math.round((totalAmount - fee) * 100) / 100;
+
+  return {
+    id: generateId("tx"),
+    type: input.type,
+    merchant: input.merchant.trim() || "Transaction",
+    amount: totalAmount,
+    baseAmount: base,
+    feeOrTaxAmount: fee,
+    ...(fee > 0 && input.feeLabel ? { feeLabel: input.feeLabel } : {}),
+    category: input.category,
+    instrumentType: input.instrumentType,
+    instrumentId: input.instrumentId,
+    instrumentName:
+      input.instrumentName ??
+      resolveInstrumentName(state, input.instrumentType, input.instrumentId),
+    ...(input.sourceBankAccountId
+      ? { sourceBankAccountId: input.sourceBankAccountId }
+      : {}),
+    timestamp: input.timestamp ?? new Date().toISOString(),
+    ref: input.ref ?? `MM/${Date.now().toString().slice(-8)}`,
+    autoCaptured: input.autoCaptured ?? false,
+    ...(input.sourceSms ? { sourceSms: input.sourceSms } : {}),
+  };
+}
+
+/**
+ * Provides persistent Money Mate financial state and actions across the application.
+ */
+export function MoneyMateProvider({ children }: { children: ReactNode }) {
+  const state = useSyncExternalStore(
+    subscribeStore,
+    getClientSnapshot,
+    getServerSnapshot,
+  );
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+
+  const addTransaction = useCallback((input: NewTransactionInput): Transaction => {
+    const current = readClientState();
+    const tx = buildTransactionFromInput(current, input);
+    const nowIso = new Date().toISOString();
+
+    updateClientState((prev) => {
+      const updatedInstruments = applyTransactionToInstruments(prev, tx, 1);
+      return {
+        ...updatedInstruments,
+        transactions: [tx, ...updatedInstruments.transactions],
+        lastSyncedAt: nowIso,
+      };
+    });
+
+    return tx;
+  }, []);
+
+  const deleteTransaction = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => {
+      const target = prev.transactions.find((t) => t.id === id);
+      if (!target) return prev;
+      const reverted = applyTransactionToInstruments(prev, target, -1);
+      return {
+        ...reverted,
+        transactions: reverted.transactions.filter((t) => t.id !== id),
+        lastSyncedAt: nowIso,
+      };
+    });
+  }, []);
+
+  const addIncome = useCallback(
+    (input: AddIncomeInput): Transaction => {
+      const current = readClientState();
+      const primaryBankId =
+        input.bankAccountId ??
+        current.bankAccounts.find((b) => b.isPrimary)?.id ??
+        current.bankAccounts[0]?.id ??
+        "bank-hdfc-4821";
+
+      return addTransaction({
+        type: "INCOME",
+        merchant: input.merchant,
+        amount: input.amount,
+        baseAmount: input.amount,
+        feeOrTaxAmount: 0,
+        category: input.category ?? "Salary & Income",
+        instrumentType: "BANK",
+        instrumentId: primaryBankId,
+        timestamp: input.timestamp,
+        ref: input.ref,
+        autoCaptured: false,
+      });
+    },
+    [addTransaction],
+  );
+
+  const logRepayment = useCallback(
+    (input: LogRepaymentInput): Transaction => {
+      const current = readClientState();
+      const sourceBankId =
+        input.sourceBankAccountId ??
+        current.bankAccounts.find((b) => b.isPrimary)?.id ??
+        current.bankAccounts[0]?.id ??
+        "bank-hdfc-4821";
+
+      const targetName = resolveInstrumentName(
+        current,
+        input.instrumentType,
+        input.instrumentId,
+      );
+
+      const principal = Math.max(0, Math.round(input.amount * 100) / 100);
+      const fee = Math.max(0, Math.round((input.feeOrTaxAmount ?? 0) * 100) / 100);
+      const totalPaid = Math.round((principal + fee) * 100) / 100;
+
+      return addTransaction({
+        type: "REPAYMENT",
+        merchant: input.note?.trim() || `${targetName} Repayment`,
+        amount: totalPaid,
+        baseAmount: principal,
+        feeOrTaxAmount: fee,
+        ...(fee > 0 ? { feeLabel: input.feeLabel || "Repayment Fee / Charge" } : {}),
+        category:
+          input.instrumentType === "CC" ? "Credit Card Repayment" : "EMI & BNPL",
+        instrumentType: input.instrumentType,
+        instrumentId: input.instrumentId,
+        instrumentName: targetName,
+        sourceBankAccountId: sourceBankId,
+        autoCaptured: false,
+      });
+    },
+    [addTransaction],
+  );
+
+  const updateConfig = useCallback((patch: UpdateConfigInput) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => {
+      const { openingBalance, bankAccountId, ...dailyPatch } = patch;
+      const targetBankId =
+        bankAccountId ??
+        prev.bankAccounts.find((b) => b.isPrimary)?.id ??
+        prev.bankAccounts[0]?.id;
+
+      const updatedBanks =
+        typeof openingBalance === "number" && Number.isFinite(openingBalance)
+          ? prev.bankAccounts.map((bank) =>
+              bank.id === targetBankId
+                ? { ...bank, openingBalance: Math.max(0, Math.round(openingBalance * 100) / 100) }
+                : bank,
+            )
+          : prev.bankAccounts;
+
+      return {
+        ...prev,
+        bankAccounts: updatedBanks,
+        dailyConfig: {
+          ...prev.dailyConfig,
+          ...dailyPatch,
+        },
+        lastSyncedAt: nowIso,
+      };
+    });
+  }, []);
+
+  const updateBankAccount = useCallback(
+    (id: string, updates: Partial<Omit<BankAccount, "id">>) => {
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        bankAccounts: prev.bankAccounts.map((bank) => {
+          if (bank.id === id) {
+            return { ...bank, ...updates };
+          }
+          return updates.isPrimary ? { ...bank, isPrimary: false } : bank;
+        }),
+        lastSyncedAt: nowIso,
+      }));
+    },
+    [],
+  );
+
+  const addBankAccount = useCallback(
+    (account: Omit<BankAccount, "id">): BankAccount => {
+      const created: BankAccount = {
+        ...account,
+        id: generateId("bank"),
+      };
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        bankAccounts: [
+          ...prev.bankAccounts.map((b) =>
+            created.isPrimary ? { ...b, isPrimary: false } : b,
+          ),
+          created,
+        ],
+        lastSyncedAt: nowIso,
+      }));
+      return created;
+    },
+    [],
+  );
+
+  const updateCreditCard = useCallback(
+    (id: string, updates: Partial<Omit<CreditCard, "id">>) => {
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        creditCards: prev.creditCards.map((card) =>
+          card.id === id ? { ...card, ...updates } : card,
+        ),
+        lastSyncedAt: nowIso,
+      }));
+    },
+    [],
+  );
+
+  const addCreditCard = useCallback(
+    (card: Omit<CreditCard, "id">): CreditCard => {
+      const created: CreditCard = {
+        ...card,
+        id: generateId("cc"),
+      };
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        creditCards: [...prev.creditCards, created],
+        lastSyncedAt: nowIso,
+      }));
+      return created;
+    },
+    [],
+  );
+
+  const updateBnplApp = useCallback(
+    (id: string, updates: Partial<Omit<BnplApp, "id">>) => {
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        bnplApps: prev.bnplApps.map((app) =>
+          app.id === id ? { ...app, ...updates } : app,
+        ),
+        lastSyncedAt: nowIso,
+      }));
+    },
+    [],
+  );
+
+  const addBnplApp = useCallback((app: Omit<BnplApp, "id">): BnplApp => {
+    const created: BnplApp = {
+      ...app,
+      id: generateId("bnpl"),
+    };
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => ({
+      ...prev,
+      bnplApps: [...prev.bnplApps, created],
+      lastSyncedAt: nowIso,
+    }));
+    return created;
+  }, []);
+
+  const addRecurringBill = useCallback(
+    (bill: Omit<RecurringBill, "id">): RecurringBill => {
+      const created: RecurringBill = {
+        ...bill,
+        id: generateId("bill"),
+      };
+      const nowIso = new Date().toISOString();
+      updateClientState((prev) => ({
+        ...prev,
+        recurringBills: [...prev.recurringBills, created],
+        lastSyncedAt: nowIso,
+      }));
+      return created;
+    },
+    [],
+  );
+
+  const deleteRecurringBill = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => ({
+      ...prev,
+      recurringBills: prev.recurringBills.filter((bill) => bill.id !== id),
+      lastSyncedAt: nowIso,
+    }));
+  }, []);
+
+  const markRecurringBillPaid = useCallback(
+    (
+      id: string,
+      shouldLogTransaction = true,
+    ): { bill?: RecurringBill; transaction?: Transaction } => {
+      const current = readClientState();
+      const target = current.recurringBills.find((b) => b.id === id);
+      if (!target) {
+        return {};
+      }
+
+      const currentMonthKey = getISTDateParts(new Date()).monthKey;
+      let loggedTx: Transaction | undefined;
+
+      if (shouldLogTransaction) {
+        const isDebtRepayment =
+          target.category === "EMI & BNPL" &&
+          (target.instrumentType === "CC" || target.instrumentType === "BNPL");
+
+        if (isDebtRepayment) {
+          loggedTx = logRepayment({
+            instrumentType: target.instrumentType as "CC" | "BNPL",
+            instrumentId: target.instrumentId,
+            amount: target.amount,
+            note: `${target.name} (${currentMonthKey})`,
+          });
+        } else {
+          loggedTx = addTransaction({
+            type: "EXPENSE",
+            merchant: target.name,
+            amount: target.amount,
+            baseAmount: target.amount,
+            feeOrTaxAmount: 0,
+            category: target.category,
+            instrumentType: target.instrumentType,
+            instrumentId: target.instrumentId,
+            autoCaptured: target.autopay,
+          });
+        }
+      }
+
+      const updatedBill: RecurringBill = {
+        ...target,
+        lastPaidMonthKey: currentMonthKey,
+      };
+      const nowIso = new Date().toISOString();
+
+      updateClientState((prev) => ({
+        ...prev,
+        recurringBills: prev.recurringBills.map((bill) =>
+          bill.id === id ? updatedBill : bill,
+        ),
+        lastSyncedAt: nowIso,
+      }));
+
+      return { bill: updatedBill, transaction: loggedTx };
+    },
+    [addTransaction, logRepayment],
+  );
+
+  const parseAndAddSms = useCallback(
+    (rawSms: string): ParsedSmsResult & { addedTransaction?: Transaction } => {
+      const current = readClientState();
+      const parsed = parseIndianFinanceSms(rawSms, current);
+      if (!parsed.success || !parsed.transaction) {
+        return parsed;
+      }
+      const addedTransaction = addTransaction(parsed.transaction);
+      return {
+        ...parsed,
+        addedTransaction,
+      };
+    },
+    [addTransaction],
+  );
+
+  const syncWebhookQueue = useCallback(async (): Promise<{
+    syncedCount: number;
+    transactions: Transaction[];
+  }> => {
+    try {
+      const response = await fetch("/api/webhook/sms?consume=true", {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        return { syncedCount: 0, transactions: [] };
+      }
+      const data = (await response.json()) as {
+        ok?: boolean;
+        items?: Array<{ parsedTransaction?: Omit<Transaction, "id"> }>;
+      };
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (items.length === 0) {
+        return { syncedCount: 0, transactions: [] };
+      }
+
+      const added: Transaction[] = [];
+      const current = readClientState();
+      for (const item of items) {
+        if (item.parsedTransaction) {
+          added.push(buildTransactionFromInput(current, item.parsedTransaction));
+        }
+      }
+
+      if (added.length > 0) {
+        const nowIso = new Date().toISOString();
+        updateClientState((prev) => {
+          let nextState = prev;
+          for (const tx of added) {
+            nextState = applyTransactionToInstruments(nextState, tx, 1);
+          }
+          return {
+            ...nextState,
+            transactions: [...added.slice().reverse(), ...nextState.transactions],
+            lastSyncedAt: nowIso,
+          };
+        });
+      }
+
+      return { syncedCount: added.length, transactions: added };
+    } catch {
+      return { syncedCount: 0, transactions: [] };
+    }
+  }, []);
+
+  const resetTo10kDemo = useCallback(() => {
+    const now = new Date();
+    clientReferenceDate = now;
+    updateClientState(() => create10kDemoState(now));
+  }, []);
+
+  const clearDemoTransactions = useCallback(() => {
+    const now = new Date();
+    clientReferenceDate = now;
+    const nowIso = now.toISOString();
+    updateClientState((prev) => ({
+      ...prev,
+      bankAccounts: prev.bankAccounts.map((b) => ({ ...b, openingBalance: 0 })),
+      creditCards: prev.creditCards.map((c) => ({ ...c, used: 0 })),
+      bnplApps: prev.bnplApps.map((a) => ({ ...a, used: 0 })),
+      transactions: [],
+      historicalPnl: [],
+      recurringBills: [],
+      lastSyncedAt: nowIso,
+    }));
+  }, []);
+
+  const exportBackupJson = useCallback((): string => {
+    return JSON.stringify(readClientState(), null, 2);
+  }, []);
+
+  const importBackupJson = useCallback(
+    (jsonText: string): { success: boolean; error?: string } => {
+      try {
+        const parsed: unknown = JSON.parse(jsonText);
+        if (!isValidMoneyMateState(parsed)) {
+          return {
+            success: false,
+            error:
+              "Invalid Money Mate backup format. Required ledger arrays are missing.",
+          };
+        }
+        const nowIso = new Date().toISOString();
+        updateClientState(() => ({
+          ...parsed,
+          lastSyncedAt: nowIso,
+        }));
+        return { success: true };
+      } catch {
+        return {
+          success: false,
+          error: "Could not parse JSON backup file.",
+        };
+      }
+    },
+    [],
+  );
+
+  const liquidBankBalance = useMemo(
+    () => computeTotalLiquidBalance(state),
+    [state],
+  );
+
+  const bankBalancesById = useMemo(() => {
+    const primaryId =
+      state.bankAccounts.find((b) => b.isPrimary)?.id ?? state.bankAccounts[0]?.id;
+    const map: Record<string, number> = {};
+    for (const account of state.bankAccounts) {
+      map[account.id] = computeBankAccountBalance(
+        account,
+        state.transactions,
+        primaryId,
+      );
+    }
+    return map;
+  }, [state.bankAccounts, state.transactions]);
+
+  const referenceDate = isHydrated ? clientReferenceDate : SSR_FALLBACK_DATE;
+
+  const dailyAllowance = useMemo(
+    () => computeDailyAllowance(state.transactions, state.dailyConfig, referenceDate),
+    [state.transactions, state.dailyConfig, referenceDate],
+  );
+
+  const monthlyPnl = useMemo(
+    () => getMergedMonthlyPnl(state, referenceDate),
+    [state, referenceDate],
+  );
+
+  const value = useMemo<MoneyMateContextValue>(
+    () => ({
+      state,
+      isHydrated,
+      liquidBankBalance,
+      bankBalancesById,
+      dailyAllowance,
+      monthlyPnl,
+      addTransaction,
+      deleteTransaction,
+      addIncome,
+      logRepayment,
+      updateConfig,
+      updateBankAccount,
+      addBankAccount,
+      updateCreditCard,
+      addCreditCard,
+      updateBnplApp,
+      addBnplApp,
+      addRecurringBill,
+      deleteRecurringBill,
+      markRecurringBillPaid,
+      parseAndAddSms,
+      syncWebhookQueue,
+      resetTo10kDemo,
+      clearDemoTransactions,
+      exportBackupJson,
+      importBackupJson,
+    }),
+    [
+      state,
+      isHydrated,
+      liquidBankBalance,
+      bankBalancesById,
+      dailyAllowance,
+      monthlyPnl,
+      addTransaction,
+      deleteTransaction,
+      addIncome,
+      logRepayment,
+      updateConfig,
+      updateBankAccount,
+      addBankAccount,
+      updateCreditCard,
+      addCreditCard,
+      updateBnplApp,
+      addBnplApp,
+      addRecurringBill,
+      deleteRecurringBill,
+      markRecurringBillPaid,
+      parseAndAddSms,
+      syncWebhookQueue,
+      resetTo10kDemo,
+      clearDemoTransactions,
+      exportBackupJson,
+      importBackupJson,
+    ],
+  );
+
+  return (
+    <MoneyMateContext.Provider value={value}>
+      {children}
+    </MoneyMateContext.Provider>
+  );
+}
+
+/**
+ * Hook to access Money Mate financial state, derived calculations, and ledger actions.
+ */
+export function useMoneyMate(): MoneyMateContextValue {
+  const ctx = useContext(MoneyMateContext);
+  if (!ctx) {
+    throw new Error("useMoneyMate must be used within a MoneyMateProvider.");
+  }
+  return ctx;
+}

@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Primary Accent — Burnt Orange */
+  --color-burnt: #D5360C;
+  --color-burnt-dark: #B32B07;
+
+  /* Background / Surfaces — Warm Ivory */
+  --color-ivory: #E6D5BD;
+  --color-ivory-card: #EFE3D2;
+  --color-ivory-light: #F7EFE4;
+  --color-ivory-border: #D2BFA4;
+
+  /* Contrast / Text — Soft Black */
+  --color-soft-black: #101010;
+  --color-soft-black-card: #181818;
+  --color-soft-black-border: #262626;
+
+  /* Typography */
+  --font-serif: var(--font-fraunces), Georgia, serif;
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #E6D5BD;
+    color: #101010;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+}
+
+.editorial-serif {
+  font-family: var(--font-serif);
+  letter-spacing: -0.02em;
+  font-variation-settings: "opsz" 32;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.ivory-card {
+  background-color: #EFE3D2;
+  color: #101010;
+  border: 1px solid #D2BFA4;
+  box-shadow: 0 1px 2px rgba(16, 16, 16, 0.04), 0 8px 24px rgba(16, 16, 16, 0.03);
+}
+
+.black-card {
+  background-color: #101010;
+  color: #F7EFE4;
+  border: 1px solid #262626;
+  box-shadow: 0 8px 28px rgba(16, 16, 16, 0.16);
+}
+
+.hero-burnt-card {
+  background: linear-gradient(135deg, #D5360C 0%, #B32B07 100%);
+  color: #F7EFE4;
+  border: 1px solid rgba(247, 239, 228, 0.18);
+  box-shadow: 0 14px 34px rgba(213, 54, 12, 0.22);
+}
+
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
