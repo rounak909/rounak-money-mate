@@ -65,6 +65,11 @@ function AddRecurringBillForm({ onClose }: { onClose: () => void }) {
     event.preventDefault();
     setError("");
 
+    if (instrumentOptions.length === 0) {
+      setError("Add a Bank, Credit Card, or BNPL line in Accounts & BNPL first.");
+      return;
+    }
+
     const parsedAmount = Number.parseFloat(amount);
     const parsedDay = Number.parseInt(dueDateDay, 10);
 
@@ -230,13 +235,18 @@ function AddRecurringBillForm({ onClose }: { onClose: () => void }) {
                 id="bill-inst-select"
                 value={instrumentKey}
                 onChange={(e) => setInstrumentKey(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold outline-none focus:border-burnt"
+                disabled={instrumentOptions.length === 0}
+                className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold outline-none focus:border-burnt disabled:opacity-60"
               >
-                {instrumentOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
+                {instrumentOptions.length === 0 ? (
+                  <option value="">No instruments added yet</option>
+                ) : (
+                  instrumentOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           </div>

@@ -408,8 +408,9 @@ export function AnalyticsSyncView() {
     clearDemoTransactions();
     setConfirmClear(false);
     showToast({
-      title: "Started Fresh Real Ledger",
-      description: "Cleared demo transactions & reset Card/BNPL used to ₹0.",
+      title: "Reset Everything to Empty",
+      description:
+        "Cleared all accounts, cards, BNPL lines, and demo transactions (₹0).",
       variant: "info",
     });
   };
@@ -772,7 +773,8 @@ export function AnalyticsSyncView() {
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-burnt-dark">
                   <ShieldAlert className="h-4 w-4 shrink-0" />
                   <span>
-                    Clear all demo transactions &amp; reset Card/BNPL used to ₹0?
+                    Reset everything (all accounts, cards, BNPL &amp; demo
+                    transactions) to empty ₹0?
                   </span>
                 </p>
                 <div className="flex items-center gap-2">
@@ -781,7 +783,7 @@ export function AnalyticsSyncView() {
                     onClick={handleClearDemo}
                     className="rounded-lg bg-burnt px-3 py-1.5 text-xs font-semibold text-ivory-light hover:bg-burnt-dark"
                   >
-                    Confirm Start Fresh
+                    Confirm Reset All
                   </button>
                   <button
                     type="button"
@@ -800,7 +802,7 @@ export function AnalyticsSyncView() {
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-burnt/45 bg-burnt/10 px-3 py-2 text-xs font-semibold text-burnt-dark transition-colors hover:bg-burnt hover:text-ivory-light"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Start Fresh (₹0)</span>
+                  <span>Reset Everything to Empty</span>
                 </button>
                 <button
                   type="button"

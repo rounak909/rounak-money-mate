@@ -178,6 +178,10 @@ function AddEntryForm({
     setError("");
 
     if (mode === "EXPENSE") {
+      if (allInstrumentOptions.length === 0) {
+        setError("Add a Bank, Credit Card, or BNPL line in Accounts & BNPL first.");
+        return;
+      }
       if (!expMerchant.trim()) {
         setError("Please enter a merchant or expense title.");
         return;
@@ -220,6 +224,10 @@ function AddEntryForm({
     }
 
     if (mode === "INCOME") {
+      if (state.bankAccounts.length === 0) {
+        setError("Add a Bank Account in Accounts & BNPL before logging income.");
+        return;
+      }
       const parsedInc = Number.parseFloat(incAmount);
       if (!incSource.trim()) {
         setError("Please enter an income source.");
@@ -248,7 +256,11 @@ function AddEntryForm({
 
     // REPAYMENT mode
     if (!selectedDebtTarget) {
-      setError("Select a Credit Card or BNPL line to repay.");
+      setError("Add a Credit Card or BNPL line in Accounts & BNPL first.");
+      return;
+    }
+    if (state.bankAccounts.length === 0) {
+      setError("Add a source Bank Account in Accounts & BNPL first.");
       return;
     }
     if (!Number.isFinite(repayParsedPrincipal) || repayParsedPrincipal <= 0) {
@@ -489,13 +501,18 @@ function AddEntryForm({
                     id="entry-exp-inst"
                     value={expInstrumentKey}
                     onChange={(e) => setExpInstrumentKey(e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt"
+                    disabled={allInstrumentOptions.length === 0}
+                    className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt disabled:opacity-60"
                   >
-                    {allInstrumentOptions.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {opt.label}
-                      </option>
-                    ))}
+                    {allInstrumentOptions.length === 0 ? (
+                      <option value="">No instruments added yet</option>
+                    ) : (
+                      allInstrumentOptions.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
@@ -602,14 +619,19 @@ function AddEntryForm({
                     id="entry-inc-bank"
                     value={incBankId}
                     onChange={(e) => setIncBankId(e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt"
+                    disabled={state.bankAccounts.length === 0}
+                    className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt disabled:opacity-60"
                   >
-                    {state.bankAccounts.map((bank) => (
-                      <option key={bank.id} value={bank.id}>
-                        {bank.name} •• {bank.last4} (Bal{" "}
-                        {formatINR(bankBalancesById[bank.id] ?? bank.openingBalance)})
-                      </option>
-                    ))}
+                    {state.bankAccounts.length === 0 ? (
+                      <option value="">No bank accounts added yet</option>
+                    ) : (
+                      state.bankAccounts.map((bank) => (
+                        <option key={bank.id} value={bank.id}>
+                          {bank.name} •• {bank.last4} (Bal{" "}
+                          {formatINR(bankBalancesById[bank.id] ?? bank.openingBalance)})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
@@ -629,13 +651,18 @@ function AddEntryForm({
                   id="entry-repay-target"
                   value={repayTargetKey}
                   onChange={(e) => setRepayTargetKey(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt"
+                  disabled={debtTargets.length === 0}
+                  className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3 py-2.5 text-xs font-semibold text-soft-black outline-none focus:border-burnt disabled:opacity-60"
                 >
-                  {debtTargets.map((target) => (
-                    <option key={target.key} value={target.key}>
-                      {target.label}
-                    </option>
-                  ))}
+                  {debtTargets.length === 0 ? (
+                    <option value="">No Credit Cards or BNPL lines added yet</option>
+                  ) : (
+                    debtTargets.map((target) => (
+                      <option key={target.key} value={target.key}>
+                        {target.label}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 

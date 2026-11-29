@@ -9,6 +9,7 @@ import {
   Layers,
   Pencil,
   Plus,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import {
@@ -67,6 +68,55 @@ function getUtilizationMeta(pct: number): {
   };
 }
 
+function DeleteInstrumentControl({
+  itemKey,
+  label,
+  confirmDeleteKey,
+  onArm,
+  onCancel,
+  onConfirm,
+}: {
+  itemKey: string;
+  label: string;
+  confirmDeleteKey: string | null;
+  onArm: (key: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (confirmDeleteKey === itemKey) {
+    return (
+      <div className="inline-flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="rounded-lg bg-burnt px-2.5 py-1.5 text-[11px] font-semibold text-ivory-light transition-colors hover:bg-burnt-dark"
+        >
+          Confirm
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-ivory-border bg-ivory-light px-2 py-1.5 text-[11px] font-semibold text-soft-black"
+        >
+          Cancel
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onArm(itemKey)}
+      aria-label={`Delete ${label}`}
+      title={`Delete ${label}`}
+      className="inline-flex items-center justify-center rounded-lg border border-ivory-border bg-ivory-light p-1.5 text-soft-black/70 transition-colors hover:border-burnt hover:bg-burnt hover:text-ivory-light"
+    >
+      <Trash2 className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 /**
  * Accounts, Credit Cards & BNPL/EMI Command Center (Navi, Slice, LazyPay, Snapmint).
  */
@@ -77,6 +127,9 @@ export function AccountsView() {
     liquidBankBalance,
     bankBalancesById,
     addTransaction,
+    deleteBankAccount,
+    deleteCreditCard,
+    deleteBnplApp,
   } = useMoneyMate();
   const { showToast } = useToast();
 
@@ -84,6 +137,7 @@ export function AccountsView() {
   const [repayInstrumentId, setRepayInstrumentId] = useState<string | null>(
     null,
   );
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   const istParts = useMemo(
     () =>
@@ -179,7 +233,11 @@ export function AccountsView() {
             {formatINR(liquidBankBalance)}
           </p>
           <p className="mt-2 text-xs text-ivory-light/80 truncate">
-            Primary UPI: {primaryBank?.upiId ?? "rounak@okhdfcbank"}
+            {primaryBank?.upiId
+              ? `Primary UPI: ${primaryBank.upiId}`
+              : primaryBank
+                ? `${primaryBank.name} •• ${primaryBank.last4}`
+                : "No primary bank linked yet"}
           </p>
         </LuxuryCard>
 
@@ -241,6 +299,15 @@ export function AccountsView() {
           </button>
         </div>
 
+        {state.bankAccounts.length === 0 ? (
+          <LuxuryCard variant="ivory" padding="md">
+            <p className="text-sm font-medium text-soft-black/75">
+              No bank accounts added yet. Click{" "}
+              <strong className="text-soft-black">+ Add Bank Account</strong>{" "}
+              above to track your real HDFC, SBI, or UPI liquid balance.
+            </p>
+          </LuxuryCard>
+        ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {state.bankAccounts.map((bank) => {
             const liveBal =
@@ -266,7 +333,7 @@ export function AccountsView() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
                     {bank.isPrimary ? (
                       <LuxuryBadge variant="burnt">Primary</LuxuryBadge>
                     ) : null}
@@ -278,6 +345,22 @@ export function AccountsView() {
                       <Pencil className="h-3 w-3" />
                       <span>Edit</span>
                     </button>
+                    <DeleteInstrumentControl
+                      itemKey={`BANK:${bank.id}`}
+                      label={`${bank.name} •• ${bank.last4}`}
+                      confirmDeleteKey={confirmDeleteKey}
+                      onArm={setConfirmDeleteKey}
+                      onCancel={() => setConfirmDeleteKey(null)}
+                      onConfirm={() => {
+                        deleteBankAccount(bank.id);
+                        setConfirmDeleteKey(null);
+                        showToast({
+                          title: `Deleted ${bank.name}`,
+                          description: "Removed bank account from ledger.",
+                          variant: "revert",
+                        });
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -301,6 +384,7 @@ export function AccountsView() {
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Section 2: Credit Cards */}
@@ -324,6 +408,15 @@ export function AccountsView() {
           </button>
         </div>
 
+        {state.creditCards.length === 0 ? (
+          <LuxuryCard variant="ivory" padding="md">
+            <p className="text-sm font-medium text-soft-black/75">
+              No credit cards added yet. Click{" "}
+              <strong className="text-soft-black">+ Add Credit Card</strong>{" "}
+              above to track limits, utilization % &amp; due dates.
+            </p>
+          </LuxuryCard>
+        ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {state.creditCards.map((card) => {
             const util = computeUtilization(card.limit, card.used);
@@ -392,7 +485,23 @@ export function AccountsView() {
                   />
                 </div>
 
-                <div className="mt-4 flex items-center justify-end gap-2">
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                  <DeleteInstrumentControl
+                    itemKey={`CC:${card.id}`}
+                    label={`${card.name} •• ${card.last4}`}
+                    confirmDeleteKey={confirmDeleteKey}
+                    onArm={setConfirmDeleteKey}
+                    onCancel={() => setConfirmDeleteKey(null)}
+                    onConfirm={() => {
+                      deleteCreditCard(card.id);
+                      setConfirmDeleteKey(null);
+                      showToast({
+                        title: `Deleted ${card.name}`,
+                        description: "Removed credit card from ledger.",
+                        variant: "revert",
+                      });
+                    }}
+                  />
                   <button
                     type="button"
                     onClick={() => setEditTarget({ kind: "CC", item: card })}
@@ -414,6 +523,7 @@ export function AccountsView() {
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Section 3: BNPL, Credit Lines & EMI Apps */}
@@ -437,6 +547,15 @@ export function AccountsView() {
           </button>
         </div>
 
+        {state.bnplApps.length === 0 ? (
+          <LuxuryCard variant="ivory" padding="md">
+            <p className="text-sm font-medium text-soft-black/75">
+              No BNPL or EMI apps added yet. Click{" "}
+              <strong className="text-soft-black">+ Add BNPL / EMI App</strong>{" "}
+              above to track Navi, LazyPay, Slice, Snapmint, or Simpl.
+            </p>
+          </LuxuryCard>
+        ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {state.bnplApps.map((app) => {
             const util = computeUtilization(app.limit, app.used);
@@ -537,6 +656,22 @@ export function AccountsView() {
                   </button>
 
                   <div className="flex items-center gap-1.5">
+                    <DeleteInstrumentControl
+                      itemKey={`BNPL:${app.id}`}
+                      label={app.name}
+                      confirmDeleteKey={confirmDeleteKey}
+                      onArm={setConfirmDeleteKey}
+                      onCancel={() => setConfirmDeleteKey(null)}
+                      onConfirm={() => {
+                        deleteBnplApp(app.id);
+                        setConfirmDeleteKey(null);
+                        showToast({
+                          title: `Deleted ${app.name}`,
+                          description: "Removed BNPL / EMI app from ledger.",
+                          variant: "revert",
+                        });
+                      }}
+                    />
                     <button
                       type="button"
                       onClick={() => setEditTarget({ kind: "BNPL", item: app })}
@@ -558,6 +693,7 @@ export function AccountsView() {
             );
           })}
         </div>
+        )}
       </section>
 
       <EditInstrumentModal

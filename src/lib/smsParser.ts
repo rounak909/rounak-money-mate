@@ -170,10 +170,10 @@ function detectInstrument(
 
   return {
     instrumentType: "BANK",
-    instrumentId: chosenBank?.id ?? "bank-hdfc-4821",
+    instrumentId: chosenBank?.id ?? "bank-primary",
     instrumentName: chosenBank
       ? `${chosenBank.name} •• ${chosenBank.last4}`
-      : "HDFC Bank Savings Max •• 4821",
+      : "Unlinked Bank / UPI",
   };
 }
 

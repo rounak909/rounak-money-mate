@@ -449,7 +449,7 @@ function buildSeedBreakdown(
 
 /**
  * Creates a completely clean ₹0 production starting state for Rounak Arora's real finances.
- * Zero dummy transactions, zero fake historical months, and zero used balances.
+ * Zero sample accounts, zero sample cards/BNPLs, zero fake transactions, and zero fake history.
  */
 export function createDefaultZeroState(
   referenceDate: Date = new Date("2026-11-30T00:00:00+05:30"),
@@ -457,86 +457,9 @@ export function createDefaultZeroState(
   return {
     version: 1,
     ownerName: "Rounak Arora",
-    bankAccounts: [
-      {
-        id: "bank-hdfc-4821",
-        name: "HDFC Bank Savings Max",
-        last4: "4821",
-        upiId: "rounak@okhdfcbank",
-        openingBalance: 0,
-        isPrimary: true,
-      },
-      {
-        id: "bank-sbi-9104",
-        name: "SBI Secondary Reserve",
-        last4: "9104",
-        upiId: "rounak.sbi@oksbi",
-        openingBalance: 0,
-        isPrimary: false,
-      },
-    ],
-    creditCards: [
-      {
-        id: "cc-hdfc-8834",
-        name: "HDFC Millennia",
-        last4: "8834",
-        limit: 120000,
-        used: 0,
-        dueDateDay: 5,
-        billingCycleDay: 18,
-      },
-      {
-        id: "cc-icici-5109",
-        name: "ICICI Amazon Pay",
-        last4: "5109",
-        limit: 90000,
-        used: 0,
-        dueDateDay: 12,
-        billingCycleDay: 24,
-      },
-    ],
-    bnplApps: [
-      {
-        id: "bnpl-navi",
-        provider: "NAVI",
-        name: "Navi Cash / EMI",
-        limit: 50000,
-        used: 0,
-        dueDateDay: 3,
-      },
-      {
-        id: "bnpl-lazypay",
-        provider: "LAZYPAY",
-        name: "LazyPay PayLater",
-        limit: 20000,
-        used: 0,
-        dueDateDay: 18,
-      },
-      {
-        id: "bnpl-slice",
-        provider: "SLICE",
-        name: "Slice Borrow / Card",
-        limit: 35000,
-        used: 0,
-        dueDateDay: 5,
-      },
-      {
-        id: "bnpl-snapmint",
-        provider: "SNAPMINT",
-        name: "Snapmint No-Cost EMI",
-        limit: 40000,
-        used: 0,
-        dueDateDay: 10,
-      },
-      {
-        id: "bnpl-simpl",
-        provider: "SIMPL",
-        name: "Simpl 1-Tap PayLater",
-        limit: 10000,
-        used: 0,
-        dueDateDay: 20,
-      },
-    ],
+    bankAccounts: [],
+    creditCards: [],
+    bnplApps: [],
     transactions: [],
     historicalPnl: [],
     recurringBills: [],

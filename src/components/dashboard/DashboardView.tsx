@@ -210,9 +210,10 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
 
   const primaryBank =
     state.bankAccounts.find((b) => b.isPrimary) ?? state.bankAccounts[0];
-  const primaryBankId = primaryBank?.id ?? "bank-hdfc-4821";
-  const hdfcLiveBalance =
-    bankBalancesById[primaryBankId] ?? primaryBank?.openingBalance ?? 0;
+  const primaryBankId = primaryBank?.id ?? "";
+  const hdfcLiveBalance = primaryBank
+    ? (bankBalancesById[primaryBank.id] ?? primaryBank.openingBalance)
+    : 0;
 
   const hdfcAutoDeducted = useMemo(() => {
     let total = 0;
@@ -334,6 +335,30 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   }, [dailyAllowance.todaySafeToSpend]);
 
   const handlePresetSpend = (preset: SpendPreset) => {
+    let targetInstrumentId: string | undefined;
+
+    if (preset.instrumentType === "BANK") {
+      targetInstrumentId = primaryBank?.id;
+    } else if (preset.instrumentType === "CC") {
+      targetInstrumentId =
+        state.creditCards.find((c) => c.id === preset.instrumentId)?.id ??
+        state.creditCards[0]?.id;
+    } else {
+      targetInstrumentId =
+        state.bnplApps.find((a) => a.id === preset.instrumentId)?.id ??
+        state.bnplApps[0]?.id;
+    }
+
+    if (!targetInstrumentId) {
+      showToast({
+        title: "No Linked Instrument Yet",
+        description:
+          "Add a Bank, Card, or BNPL line in Accounts & BNPL (or Load Demo Data in Sync).",
+        variant: "info",
+      });
+      return;
+    }
+
     const created = addTransaction({
       type: "EXPENSE",
       merchant: preset.merchant,
@@ -342,7 +367,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
       feeLabel: preset.feeLabel,
       category: preset.category,
       instrumentType: preset.instrumentType,
-      instrumentId: preset.instrumentId,
+      instrumentId: targetInstrumentId,
       autoCaptured: true,
     });
 
@@ -356,8 +381,21 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     });
   };
 
+  const resolvedQuickInstrumentKey = instrumentOptions.some(
+    (opt) => opt.key === quickInstrumentKey,
+  )
+    ? quickInstrumentKey
+    : (instrumentOptions[0]?.key ?? "");
+
   const handleQuickAddSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (instrumentOptions.length === 0 || !resolvedQuickInstrumentKey) {
+      setQuickError(
+        "Add a Bank, Credit Card, or BNPL line in Accounts & BNPL first.",
+      );
+      return;
+    }
+
     const amount = Number.parseFloat(quickAmount);
     const fee = quickFee ? Number.parseFloat(quickFee) : 0;
 
@@ -374,7 +412,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
       return;
     }
 
-    const [instTypeRaw, instId] = quickInstrumentKey.split(":");
+    const [instTypeRaw, instId] = resolvedQuickInstrumentKey.split(":");
     const instrumentType = (instTypeRaw as InstrumentType) || "BANK";
 
     const created = addTransaction({
@@ -517,13 +555,23 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-soft-black/25 px-3 py-1 text-[11px] font-semibold tracking-wide text-ivory-light border border-ivory-light/20">
                   <Landmark className="h-3.5 w-3.5" />
                   <span>
-                    {primaryBank?.name ?? "HDFC Bank"} •• {primaryBank?.last4 ?? "4821"}
+                    {primaryBank
+                      ? `${primaryBank.name} •• ${primaryBank.last4}`
+                      : "No Bank Account Linked"}
                   </span>
                 </span>
                 {primaryBank?.upiId ? (
                   <span className="font-mono text-[11px] text-ivory-light/85">
                     {primaryBank.upiId}
                   </span>
+                ) : !primaryBank ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("accounts")}
+                    className="text-[11px] font-semibold underline text-ivory-light/90 hover:text-ivory-light"
+                  >
+                    Add bank in Accounts &amp; BNPL →
+                  </button>
                 ) : null}
               </div>
 
@@ -594,7 +642,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
             <div>
               <p className="text-[11px] text-ivory-light/80">Opening</p>
               <p className="font-mono tabular-nums mt-0.5 text-sm font-semibold text-ivory-light sm:text-base">
-                {formatINR(primaryBank?.openingBalance ?? 10000)}
+                {formatINR(primaryBank?.openingBalance ?? 0)}
               </p>
             </div>
             <div>
@@ -687,7 +735,9 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 {formatINR(creditSummary.totalUsed)}
               </p>
               <p className="mt-0.5 text-[10px] text-ivory-border/65">
-                Navi • LazyPay • Slice • Snapmint ({creditSummary.pct}%)
+                {state.creditCards.length === 0 && state.bnplApps.length === 0
+                  ? "No cards or BNPL lines added"
+                  : `Navi • LazyPay • Slice • Snapmint (${creditSummary.pct}%)`}
               </p>
             </button>
 
@@ -814,16 +864,21 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                 ))}
               </select>
               <select
-                value={quickInstrumentKey}
+                value={resolvedQuickInstrumentKey}
                 onChange={(e) => setQuickInstrumentKey(e.target.value)}
                 aria-label="Payment instrument"
-                className="sm:col-span-5 rounded-xl border border-ivory-border bg-ivory-card px-3 py-2 text-xs font-medium text-soft-black outline-none focus:border-burnt"
+                disabled={instrumentOptions.length === 0}
+                className="sm:col-span-5 rounded-xl border border-ivory-border bg-ivory-card px-3 py-2 text-xs font-medium text-soft-black outline-none focus:border-burnt disabled:opacity-60"
               >
-                {instrumentOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
+                {instrumentOptions.length === 0 ? (
+                  <option value="">No accounts linked yet</option>
+                ) : (
+                  instrumentOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label}
+                    </option>
+                  ))
+                )}
               </select>
               <button
                 type="submit"

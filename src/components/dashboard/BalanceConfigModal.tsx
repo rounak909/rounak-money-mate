@@ -12,6 +12,7 @@ export interface BalanceConfigModalProps {
 }
 
 interface BalanceConfigFormProps {
+  hasBankAccount: boolean;
   bankId: string;
   bankLabel: string;
   initialOpeningBalance: number;
@@ -21,6 +22,7 @@ interface BalanceConfigFormProps {
 }
 
 function BalanceConfigForm({
+  hasBankAccount,
   bankId,
   bankLabel,
   initialOpeningBalance,
@@ -53,7 +55,7 @@ function BalanceConfigForm({
     const parsedOpening = Number.parseFloat(openingBalance);
     const parsedDaily = Number.parseFloat(dailyLimit);
 
-    if (!Number.isFinite(parsedOpening) || parsedOpening < 0) {
+    if (hasBankAccount && (!Number.isFinite(parsedOpening) || parsedOpening < 0)) {
       setError("Please enter a valid non-negative Opening Bank Balance.");
       return;
     }
@@ -63,15 +65,20 @@ function BalanceConfigForm({
     }
 
     updateConfig({
-      bankAccountId: bankId,
-      openingBalance: parsedOpening,
+      ...(hasBankAccount
+        ? { bankAccountId: bankId, openingBalance: parsedOpening }
+        : {}),
       dailyLimit: parsedDaily,
       rolloverEnabled,
     });
 
     showToast({
-      title: "Balance & Daily Limit Updated",
-      description: `Opening ${formatINR(parsedOpening)} • Daily target ${formatINR(parsedDaily)}/day`,
+      title: hasBankAccount
+        ? "Balance & Daily Limit Updated"
+        : "Daily Limit Updated",
+      description: hasBankAccount
+        ? `Opening ${formatINR(parsedOpening)} • Daily target ${formatINR(parsedDaily)}/day`
+        : `Daily target ${formatINR(parsedDaily)}/day`,
       variant: "success",
     });
 
@@ -116,26 +123,34 @@ function BalanceConfigForm({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          <div>
-            <label
-              htmlFor="opening-balance-input"
-              className="block text-xs font-semibold tracking-wide uppercase text-soft-black/75"
-            >
-              Opening Bank Balance (₹)
-            </label>
-            <input
-              id="opening-balance-input"
-              type="number"
-              min="0"
-              step="1"
-              value={openingBalance}
-              onChange={(event) => {
-                setOpeningBalance(event.target.value);
-                setError("");
-              }}
-              className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-base font-semibold text-soft-black outline-none focus:border-burnt"
-            />
-          </div>
+          {hasBankAccount ? (
+            <div>
+              <label
+                htmlFor="opening-balance-input"
+                className="block text-xs font-semibold tracking-wide uppercase text-soft-black/75"
+              >
+                Opening Bank Balance (₹)
+              </label>
+              <input
+                id="opening-balance-input"
+                type="number"
+                min="0"
+                step="1"
+                value={openingBalance}
+                onChange={(event) => {
+                  setOpeningBalance(event.target.value);
+                  setError("");
+                }}
+                className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-base font-semibold text-soft-black outline-none focus:border-burnt"
+              />
+            </div>
+          ) : (
+            <p className="rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 text-xs font-medium text-soft-black/75">
+              No bank account linked yet — add one in{" "}
+              <strong className="text-soft-black">Accounts &amp; BNPL</strong> to
+              set an opening balance.
+            </p>
+          )}
 
           <div>
             <label
@@ -220,14 +235,15 @@ export function BalanceConfigModal({
 
   return (
     <BalanceConfigForm
-      key={`${primaryBank?.id ?? "bank"}-${primaryBank?.openingBalance ?? 0}-${state.dailyConfig.dailyLimit}`}
-      bankId={primaryBank?.id ?? "bank-hdfc-4821"}
+      key={`${primaryBank?.id ?? "nobank"}-${primaryBank?.openingBalance ?? 0}-${state.dailyConfig.dailyLimit}`}
+      hasBankAccount={Boolean(primaryBank)}
+      bankId={primaryBank?.id ?? ""}
       bankLabel={
         primaryBank
           ? `${primaryBank.name} •• ${primaryBank.last4}`
-          : "HDFC Bank Savings Max •• 4821"
+          : "Daily Allowance Settings"
       }
-      initialOpeningBalance={primaryBank?.openingBalance ?? 10000}
+      initialOpeningBalance={primaryBank?.openingBalance ?? 0}
       initialDailyLimit={state.dailyConfig.dailyLimit}
       initialRolloverEnabled={state.dailyConfig.rolloverEnabled}
       onClose={onClose}

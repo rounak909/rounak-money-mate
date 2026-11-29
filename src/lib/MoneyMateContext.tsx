@@ -99,10 +99,13 @@ export interface MoneyMateContextValue {
   updateConfig: (patch: UpdateConfigInput) => void;
   updateBankAccount: (id: string, updates: Partial<Omit<BankAccount, "id">>) => void;
   addBankAccount: (account: Omit<BankAccount, "id">) => BankAccount;
+  deleteBankAccount: (id: string) => void;
   updateCreditCard: (id: string, updates: Partial<Omit<CreditCard, "id">>) => void;
   addCreditCard: (card: Omit<CreditCard, "id">) => CreditCard;
+  deleteCreditCard: (id: string) => void;
   updateBnplApp: (id: string, updates: Partial<Omit<BnplApp, "id">>) => void;
   addBnplApp: (app: Omit<BnplApp, "id">) => BnplApp;
+  deleteBnplApp: (id: string) => void;
   addRecurringBill: (bill: Omit<RecurringBill, "id">) => RecurringBill;
   deleteRecurringBill: (id: string) => void;
   markRecurringBillPaid: (
@@ -441,20 +444,43 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
         id: generateId("bank"),
       };
       const nowIso = new Date().toISOString();
-      updateClientState((prev) => ({
-        ...prev,
-        bankAccounts: [
-          ...prev.bankAccounts.map((b) =>
-            created.isPrimary ? { ...b, isPrimary: false } : b,
-          ),
-          created,
-        ],
-        lastSyncedAt: nowIso,
-      }));
+      updateClientState((prev) => {
+        const shouldBePrimary = created.isPrimary || prev.bankAccounts.length === 0;
+        const normalized = { ...created, isPrimary: shouldBePrimary };
+        return {
+          ...prev,
+          bankAccounts: [
+            ...prev.bankAccounts.map((b) =>
+              shouldBePrimary ? { ...b, isPrimary: false } : b,
+            ),
+            normalized,
+          ],
+          lastSyncedAt: nowIso,
+        };
+      });
       return created;
     },
     [],
   );
+
+  const deleteBankAccount = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => {
+      const remaining = prev.bankAccounts.filter((b) => b.id !== id);
+      const hasPrimary = remaining.some((b) => b.isPrimary);
+      const normalized =
+        remaining.length > 0 && !hasPrimary
+          ? remaining.map((b, idx) =>
+              idx === 0 ? { ...b, isPrimary: true } : b,
+            )
+          : remaining;
+      return {
+        ...prev,
+        bankAccounts: normalized,
+        lastSyncedAt: nowIso,
+      };
+    });
+  }, []);
 
   const updateCreditCard = useCallback(
     (id: string, updates: Partial<Omit<CreditCard, "id">>) => {
@@ -487,6 +513,15 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const deleteCreditCard = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => ({
+      ...prev,
+      creditCards: prev.creditCards.filter((card) => card.id !== id),
+      lastSyncedAt: nowIso,
+    }));
+  }, []);
+
   const updateBnplApp = useCallback(
     (id: string, updates: Partial<Omit<BnplApp, "id">>) => {
       const nowIso = new Date().toISOString();
@@ -513,6 +548,15 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       lastSyncedAt: nowIso,
     }));
     return created;
+  }, []);
+
+  const deleteBnplApp = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
+    updateClientState((prev) => ({
+      ...prev,
+      bnplApps: prev.bnplApps.filter((app) => app.id !== id),
+      lastSyncedAt: nowIso,
+    }));
   }, []);
 
   const addRecurringBill = useCallback(
@@ -677,17 +721,7 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
   const clearDemoTransactions = useCallback(() => {
     const now = new Date();
     clientReferenceDate = now;
-    const nowIso = now.toISOString();
-    updateClientState((prev) => ({
-      ...prev,
-      bankAccounts: prev.bankAccounts.map((b) => ({ ...b, openingBalance: 0 })),
-      creditCards: prev.creditCards.map((c) => ({ ...c, used: 0 })),
-      bnplApps: prev.bnplApps.map((a) => ({ ...a, used: 0 })),
-      transactions: [],
-      historicalPnl: [],
-      recurringBills: [],
-      lastSyncedAt: nowIso,
-    }));
+    updateClientState(() => createDefaultZeroState(now));
   }, []);
 
   const exportBackupJson = useCallback((): string => {
@@ -767,10 +801,13 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       updateConfig,
       updateBankAccount,
       addBankAccount,
+      deleteBankAccount,
       updateCreditCard,
       addCreditCard,
+      deleteCreditCard,
       updateBnplApp,
       addBnplApp,
+      deleteBnplApp,
       addRecurringBill,
       deleteRecurringBill,
       markRecurringBillPaid,
@@ -795,10 +832,13 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       updateConfig,
       updateBankAccount,
       addBankAccount,
+      deleteBankAccount,
       updateCreditCard,
       addCreditCard,
+      deleteCreditCard,
       updateBnplApp,
       addBnplApp,
+      deleteBnplApp,
       addRecurringBill,
       deleteRecurringBill,
       markRecurringBillPaid,
