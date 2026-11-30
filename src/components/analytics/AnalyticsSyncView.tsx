@@ -22,9 +22,11 @@ import {
 import {
   Bell,
   Check,
+  Cloud,
   Copy,
   Download,
   FileSpreadsheet,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Smartphone,
@@ -162,6 +164,11 @@ export function AnalyticsSyncView() {
   const {
     state,
     isHydrated,
+    cloudEnabled,
+    isSyncingCloud,
+    lastCloudSyncAt,
+    cloudSyncError,
+    syncCloudNow,
     dailyAllowance,
     resetTo10kDemo,
     clearDemoTransactions,
@@ -484,6 +491,42 @@ export function AnalyticsSyncView() {
     });
   };
 
+  const handleSyncCloudNow = async () => {
+    const result = await syncCloudNow();
+    if (result.cloudEnabled) {
+      showToast({
+        title:
+          result.syncedCount > 0
+            ? `Synced ${result.syncedCount} new SMS ${result.syncedCount === 1 ? "entry" : "entries"}`
+            : "Supabase Cloud Synced",
+        description:
+          result.syncedCount > 0
+            ? "Latest iPhone/SMS webhook entries and balances pulled from cloud."
+            : "Your Money Mate ledger matches Supabase cloud state.",
+        variant: result.syncedCount > 0 ? "success" : "info",
+      });
+    } else {
+      showToast({
+        title: "Local Only Mode",
+        description:
+          "Supabase env vars are not set locally. Deployed Vercel app syncs automatically.",
+        variant: "info",
+      });
+    }
+  };
+
+  const lastCloudSyncLabel =
+    isHydrated && lastCloudSyncAt
+      ? new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+        }).format(new Date(lastCloudSyncAt))
+      : null;
+
   const activePhoneGuide = PHONE_SETUP_STEPS[phoneTab];
 
   return (
@@ -495,6 +538,11 @@ export function AnalyticsSyncView() {
             <LuxuryBadge variant="burnt">Analytics &amp; Sync</LuxuryBadge>
             <LuxuryBadge variant="black">
               {state.transactions.length} Ledger Entries
+            </LuxuryBadge>
+            <LuxuryBadge variant={cloudEnabled ? "burnt" : "ivory"}>
+              {cloudEnabled
+                ? "Supabase Cloud Sync: Connected"
+                : "Cloud Sync: Local Only"}
             </LuxuryBadge>
           </div>
           <h1 className="editorial-serif text-3xl font-semibold tracking-tight text-soft-black sm:text-4xl">
@@ -708,7 +756,46 @@ export function AnalyticsSyncView() {
                   Export, Backup &amp; Reset
                 </h2>
               </div>
-              <LuxuryBadge variant="black">Local + Portable</LuxuryBadge>
+              <LuxuryBadge variant={cloudEnabled ? "burnt" : "black"}>
+                {cloudEnabled ? "Supabase Connected" : "Local Only"}
+              </LuxuryBadge>
+            </div>
+
+            {/* Live Cloud Sync Bar */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-soft-black">
+                  <Cloud
+                    className={`h-3.5 w-3.5 shrink-0 ${cloudEnabled ? "text-burnt" : "text-soft-black/60"}`}
+                  />
+                  <span>
+                    {cloudEnabled
+                      ? "Supabase Cloud Sync: Connected"
+                      : "Supabase Cloud Sync: Local Only"}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-soft-black/65">
+                  {cloudSyncError
+                    ? cloudSyncError
+                    : lastCloudSyncLabel
+                      ? `Last synced ${lastCloudSyncLabel} IST`
+                      : cloudEnabled
+                        ? "Auto-syncs on edits & tab reopen"
+                        : "Stored in this browser locally"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncCloudNow}
+                disabled={isSyncingCloud}
+                data-testid="sync-cloud-now-btn"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-burnt px-3 py-1.5 text-xs font-semibold text-ivory-light transition-colors hover:bg-burnt-dark disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isSyncingCloud ? "animate-spin" : ""}`}
+                />
+                <span>{isSyncingCloud ? "Syncing..." : "Sync Now"}</span>
+              </button>
             </div>
 
             <div className="mt-4 space-y-2.5">

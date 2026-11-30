@@ -1,11 +1,25 @@
 import { NextResponse, connection } from "next/server";
-import { create10kDemoState } from "@/lib/financeEngine";
+import {
+  computeTotalLiquidBalance,
+  create10kDemoState,
+  createDefaultZeroState,
+} from "@/lib/financeEngine";
+import { formatINR } from "@/lib/format";
+import { generateId } from "@/lib/id";
 import { parseIndianFinanceSms } from "@/lib/smsParser";
+import {
+  applyParsedSmsToCloudState,
+  insertSmsEvent,
+  isSupabaseConfigured,
+  loadCloudState,
+  saveCloudState,
+} from "@/lib/supabaseServer";
 import {
   enqueueWebhookEvent,
   getWebhookQueueCount,
   readWebhookQueue,
 } from "@/lib/webhookQueue";
+import type { Transaction } from "@/types/finance";
 
 interface WebhookSmsPayload {
   smsText?: unknown;
@@ -26,12 +40,43 @@ function isAuthorized(request: Request, bodySecret?: unknown): boolean {
   return headerSecret === configuredSecret || payloadSecret === configuredSecret;
 }
 
-/**
- * GET /api/webhook/sms
- * Returns queued incoming SMS transactions; pass ?consume=true to drain after syncing.
- */
+function buildNotificationText(
+  transaction: Omit<Transaction, "id"> | Transaction,
+  liveBalance: number,
+): string {
+  const amountFormatted = formatINR(transaction.amount, {
+    decimals: transaction.amount % 1 === 0 ? 0 : 2,
+  });
+  const balanceFormatted = formatINR(liveBalance, {
+    decimals: liveBalance % 1 === 0 ? 0 : 2,
+  });
+
+  if (transaction.type === "INCOME") {
+    return `Money Mate: +${amountFormatted} ${transaction.merchant} credited! Live Balance: ${balanceFormatted}`;
+  }
+
+  if (transaction.type === "REPAYMENT") {
+    return `Money Mate: ${amountFormatted} ${transaction.merchant} repayment logged! Live Balance: ${balanceFormatted}`;
+  }
+
+  return `Money Mate: -${amountFormatted} ${transaction.merchant} auto-deducted! Live Balance: ${balanceFormatted}`;
+}
+
 export async function GET(request: Request) {
   await connection();
+
+  if (isSupabaseConfigured()) {
+    return NextResponse.json(
+      {
+        ok: true,
+        cloudEnabled: true,
+        items: [],
+        remainingCount: 0,
+      },
+      { status: 200 },
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const consume = searchParams.get("consume") === "true";
 
@@ -40,6 +85,7 @@ export async function GET(request: Request) {
   return NextResponse.json(
     {
       ok: true,
+      cloudEnabled: false,
       items,
       remainingCount: getWebhookQueueCount(),
     },
@@ -47,10 +93,6 @@ export async function GET(request: Request) {
   );
 }
 
-/**
- * POST /api/webhook/sms
- * Parses an Indian Bank / UPI / Credit Card / BNPL SMS alert and queues it for sync.
- */
 export async function POST(request: Request) {
   let body: WebhookSmsPayload;
   try {
@@ -82,6 +124,75 @@ export async function POST(request: Request) {
       ? body.sender.trim()
       : undefined;
 
+  if (isSupabaseConfigured()) {
+    try {
+      const { state: cloudState } = await loadCloudState();
+      const workingState = cloudState ?? createDefaultZeroState();
+      const parsed = parseIndianFinanceSms(smsText, workingState);
+
+      if (!parsed.success || !parsed.transaction) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: parsed.error ?? "Unable to parse SMS alert.",
+          },
+          { status: 422 },
+        );
+      }
+
+      const eventId = generateId("sms");
+      const { nextState, transaction, applied } = applyParsedSmsToCloudState(
+        workingState,
+        parsed.transaction,
+        eventId,
+      );
+
+      let updatedAt: string | null = null;
+      if (applied) {
+        const saved = await saveCloudState(nextState);
+        updatedAt = saved.updatedAt;
+      }
+
+      await insertSmsEvent({
+        id: eventId,
+        smsText,
+        sender,
+        parsedTransaction: transaction,
+        consumed: true,
+      });
+
+      const liveBalance = computeTotalLiquidBalance(nextState);
+      const notificationText = buildNotificationText(transaction, liveBalance);
+
+      return NextResponse.json(
+        {
+          ok: true,
+          cloudEnabled: true,
+          eventId,
+          parsedTransaction: transaction,
+          liveBalance,
+          notificationText,
+          updatedAt,
+          deduplicated: !applied,
+        },
+        { status: 200 },
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to persist SMS event to Supabase.";
+      return NextResponse.json(
+        {
+          ok: false,
+          cloudEnabled: true,
+          error: message,
+        },
+        { status: 500 },
+      );
+    }
+  }
+
   const catalogState = create10kDemoState();
   const parsed = parseIndianFinanceSms(smsText, catalogState);
 
@@ -101,12 +212,26 @@ export async function POST(request: Request) {
     parsedTransaction: parsed.transaction,
   });
 
+  const localResult = applyParsedSmsToCloudState(
+    catalogState,
+    parsed.transaction,
+    item.id,
+  );
+  const liveBalance = computeTotalLiquidBalance(localResult.nextState);
+  const notificationText = buildNotificationText(
+    localResult.transaction,
+    liveBalance,
+  );
+
   return NextResponse.json(
     {
       ok: true,
+      cloudEnabled: false,
       eventId: item.id,
       parsedTransaction: parsed.transaction,
       queuedCount,
+      liveBalance,
+      notificationText,
     },
     { status: 200 },
   );

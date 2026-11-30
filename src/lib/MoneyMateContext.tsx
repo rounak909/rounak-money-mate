@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useSyncExternalStore,
   type ReactNode,
@@ -88,6 +89,10 @@ export interface UpdateConfigInput extends Partial<DailyAllowanceConfig> {
 export interface MoneyMateContextValue {
   state: MoneyMateState;
   isHydrated: boolean;
+  cloudEnabled: boolean;
+  isSyncingCloud: boolean;
+  lastCloudSyncAt: string | null;
+  cloudSyncError: string | null;
   liquidBankBalance: number;
   bankBalancesById: Record<string, number>;
   dailyAllowance: DailyAllowanceSummary;
@@ -119,6 +124,11 @@ export interface MoneyMateContextValue {
     syncedCount: number;
     transactions: Transaction[];
   }>;
+  syncCloudNow: () => Promise<{
+    syncedCount: number;
+    transactions: Transaction[];
+    cloudEnabled: boolean;
+  }>;
   resetTo10kDemo: () => void;
   clearDemoTransactions: () => void;
   exportBackupJson: () => string;
@@ -144,6 +154,222 @@ function isValidMoneyMateState(candidate: unknown): candidate is MoneyMateState 
 let clientStateCache: MoneyMateState | null = null;
 let clientReferenceDate: Date = SSR_FALLBACK_DATE;
 const listeners = new Set<() => void>();
+
+// Module-level cloud sync coordination (active only when Supabase env vars are configured).
+interface CloudSyncSnapshot {
+  cloudEnabled: boolean;
+  isSyncingCloud: boolean;
+  lastCloudSyncAt: string | null;
+  cloudSyncError: string | null;
+}
+
+const DEFAULT_CLOUD_STATUS: CloudSyncSnapshot = {
+  cloudEnabled: false,
+  isSyncingCloud: false,
+  lastCloudSyncAt: null,
+  cloudSyncError: null,
+};
+
+let cloudStatusCache: CloudSyncSnapshot = DEFAULT_CLOUD_STATUS;
+const cloudStatusListeners = new Set<() => void>();
+let cloudEnabledFlag: boolean | null = null;
+let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingCloudSaveState: MoneyMateState | null = null;
+let lastCloudPullTimestampMs = 0;
+
+function updateCloudStatus(patch: Partial<CloudSyncSnapshot>): void {
+  cloudStatusCache = { ...cloudStatusCache, ...patch };
+  for (const listener of cloudStatusListeners) {
+    listener();
+  }
+}
+
+function subscribeCloudStatus(listener: () => void): () => void {
+  cloudStatusListeners.add(listener);
+  return () => {
+    cloudStatusListeners.delete(listener);
+  };
+}
+
+function getCloudStatusSnapshot(): CloudSyncSnapshot {
+  return cloudStatusCache;
+}
+
+function getServerCloudStatusSnapshot(): CloudSyncSnapshot {
+  return DEFAULT_CLOUD_STATUS;
+}
+
+function hasAnyUserData(state: MoneyMateState): boolean {
+  return (
+    state.bankAccounts.length > 0 ||
+    state.creditCards.length > 0 ||
+    state.bnplApps.length > 0 ||
+    state.transactions.length > 0 ||
+    state.recurringBills.length > 0 ||
+    state.historicalPnl.length > 0
+  );
+}
+
+async function pushStateToCloud(state: MoneyMateState): Promise<void> {
+  try {
+    const response = await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state }),
+    });
+    if (!response.ok) {
+      updateCloudStatus({ cloudSyncError: "Cloud save failed." });
+      return;
+    }
+    const data = (await response.json()) as {
+      ok?: boolean;
+      cloudEnabled?: boolean;
+      updatedAt?: string | null;
+    };
+    if (data.cloudEnabled) {
+      cloudEnabledFlag = true;
+      updateCloudStatus({
+        cloudEnabled: true,
+        lastCloudSyncAt: data.updatedAt ?? new Date().toISOString(),
+        cloudSyncError: null,
+      });
+    }
+  } catch {
+    updateCloudStatus({ cloudSyncError: "Network error while saving to cloud." });
+  }
+}
+
+function scheduleCloudSave(next: MoneyMateState): void {
+  if (typeof window === "undefined") return;
+  if (cloudEnabledFlag !== true) return;
+
+  pendingCloudSaveState = next;
+  if (cloudSaveTimer) {
+    clearTimeout(cloudSaveTimer);
+  }
+  cloudSaveTimer = setTimeout(() => {
+    const stateToSave = pendingCloudSaveState;
+    pendingCloudSaveState = null;
+    cloudSaveTimer = null;
+    if (stateToSave) {
+      void pushStateToCloud(stateToSave);
+    }
+  }, 450);
+}
+
+function applyExternalCloudState(next: MoneyMateState): void {
+  clientStateCache = next;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors cleanly.
+  }
+  notifyListeners();
+}
+
+async function performCloudPullFromServer(showSpinner: boolean): Promise<{
+  syncedCount: number;
+  transactions: Transaction[];
+  cloudEnabled: boolean;
+}> {
+  if (showSpinner) {
+    updateCloudStatus({ isSyncingCloud: true });
+  }
+
+  try {
+    // Flush any pending debounced local mutation before pulling cloud state.
+    if (cloudEnabledFlag === true && pendingCloudSaveState) {
+      if (cloudSaveTimer) {
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = null;
+      }
+      const stateToFlush = pendingCloudSaveState;
+      pendingCloudSaveState = null;
+      await pushStateToCloud(stateToFlush);
+    }
+
+    const response = await fetch("/api/state", {
+      method: "GET",
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      updateCloudStatus({ cloudSyncError: "Cloud sync check failed." });
+      return {
+        syncedCount: 0,
+        transactions: [],
+        cloudEnabled: cloudEnabledFlag === true,
+      };
+    }
+
+    const data = (await response.json()) as {
+      ok?: boolean;
+      cloudEnabled?: boolean;
+      state?: unknown;
+      updatedAt?: string | null;
+    };
+
+    const enabled = Boolean(data.cloudEnabled);
+    cloudEnabledFlag = enabled;
+
+    if (!enabled) {
+      updateCloudStatus({ cloudEnabled: false, cloudSyncError: null });
+      return { syncedCount: 0, transactions: [], cloudEnabled: false };
+    }
+
+    lastCloudPullTimestampMs = Date.now();
+
+    if (isValidMoneyMateState(data.state)) {
+      const prevIds = new Set(readClientState().transactions.map((t) => t.id));
+      applyExternalCloudState(data.state);
+      const addedTransactions = data.state.transactions.filter(
+        (t) => !prevIds.has(t.id),
+      );
+      updateCloudStatus({
+        cloudEnabled: true,
+        lastCloudSyncAt:
+          data.updatedAt ??
+          data.state.lastSyncedAt ??
+          new Date().toISOString(),
+        cloudSyncError: null,
+      });
+      return {
+        syncedCount: addedTransactions.length,
+        transactions: addedTransactions,
+        cloudEnabled: true,
+      };
+    }
+
+    // Cloud row does not exist yet: seed Supabase if local browser already has real entries.
+    if (data.state === null) {
+      const local = readClientState();
+      if (hasAnyUserData(local)) {
+        await pushStateToCloud(local);
+      } else {
+        updateCloudStatus({
+          cloudEnabled: true,
+          lastCloudSyncAt: new Date().toISOString(),
+          cloudSyncError: null,
+        });
+      }
+    } else {
+      updateCloudStatus({ cloudEnabled: true, cloudSyncError: null });
+    }
+
+    return { syncedCount: 0, transactions: [], cloudEnabled: true };
+  } catch {
+    updateCloudStatus({ cloudSyncError: "Network error during cloud sync." });
+    return {
+      syncedCount: 0,
+      transactions: [],
+      cloudEnabled: cloudEnabledFlag === true,
+    };
+  } finally {
+    if (showSpinner) {
+      updateCloudStatus({ isSyncingCloud: false });
+    }
+  }
+}
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -191,6 +417,7 @@ function updateClientState(
     // Ignore storage quota errors cleanly.
   }
   notifyListeners();
+  scheduleCloudSave(next);
 }
 
 function subscribeStore(listener: () => void): () => void {
@@ -294,6 +521,38 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     () => true,
     () => false,
   );
+  const {
+    cloudEnabled,
+    isSyncingCloud,
+    lastCloudSyncAt,
+    cloudSyncError,
+  } = useSyncExternalStore(
+    subscribeCloudStatus,
+    getCloudStatusSnapshot,
+    getServerCloudStatusSnapshot,
+  );
+
+  const syncCloudNow = useCallback(async () => {
+    return performCloudPullFromServer(true);
+  }, []);
+
+  useEffect(() => {
+    void performCloudPullFromServer(false);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        if (Date.now() - lastCloudPullTimestampMs < 1500) {
+          return;
+        }
+        void performCloudPullFromServer(false);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
 
   const addTransaction = useCallback((input: NewTransactionInput): Transaction => {
     const current = readClientState();
@@ -665,6 +924,10 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     syncedCount: number;
     transactions: Transaction[];
   }> => {
+    if (cloudEnabledFlag === true) {
+      return performCloudPullFromServer(false);
+    }
+
     try {
       const response = await fetch("/api/webhook/sms?consume=true", {
         method: "GET",
@@ -675,8 +938,13 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       }
       const data = (await response.json()) as {
         ok?: boolean;
+        cloudEnabled?: boolean;
         items?: Array<{ parsedTransaction?: Omit<Transaction, "id"> }>;
       };
+
+      if (data.cloudEnabled) {
+        return performCloudPullFromServer(false);
+      }
 
       const items = Array.isArray(data.items) ? data.items : [];
       if (items.length === 0) {
@@ -790,6 +1058,10 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     () => ({
       state,
       isHydrated,
+      cloudEnabled,
+      isSyncingCloud,
+      lastCloudSyncAt,
+      cloudSyncError,
       liquidBankBalance,
       bankBalancesById,
       dailyAllowance,
@@ -813,6 +1085,7 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       markRecurringBillPaid,
       parseAndAddSms,
       syncWebhookQueue,
+      syncCloudNow,
       resetTo10kDemo,
       clearDemoTransactions,
       exportBackupJson,
@@ -821,6 +1094,10 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     [
       state,
       isHydrated,
+      cloudEnabled,
+      isSyncingCloud,
+      lastCloudSyncAt,
+      cloudSyncError,
       liquidBankBalance,
       bankBalancesById,
       dailyAllowance,
@@ -844,6 +1121,7 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
       markRecurringBillPaid,
       parseAndAddSms,
       syncWebhookQueue,
+      syncCloudNow,
       resetTo10kDemo,
       clearDemoTransactions,
       exportBackupJson,
