@@ -168,6 +168,26 @@ export async function fetchUnconsumedSmsEvents(): Promise<CloudSmsEventRow[]> {
   return rows ?? [];
 }
 
+export async function fetchSmsEventsHealthSummary(): Promise<{
+  recentCount: number;
+  unconsumedCount: number;
+  latestCreatedAt: string | null;
+}> {
+  const rows = await supabaseFetch<
+    Array<{ id: string; consumed: boolean; created_at: string }>
+  >(
+    "money_mate_sms_events?select=id,consumed,created_at&order=created_at.desc&limit=25",
+    { method: "GET" },
+  );
+
+  const list = rows ?? [];
+  return {
+    recentCount: list.length,
+    unconsumedCount: list.filter((row) => !row.consumed).length,
+    latestCreatedAt: list[0]?.created_at ?? null,
+  };
+}
+
 export async function markSmsEventsConsumed(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
 

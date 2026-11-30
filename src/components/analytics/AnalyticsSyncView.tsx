@@ -20,8 +20,11 @@ import {
   YAxis,
 } from "recharts";
 import {
+  Activity,
+  AlertTriangle,
   Bell,
   Check,
+  CheckCircle2,
   Cloud,
   Copy,
   Download,
@@ -33,12 +36,30 @@ import {
   Trash2,
   Upload,
   Webhook,
+  XCircle,
 } from "lucide-react";
 import { LuxuryBadge, LuxuryCard } from "@/components/ui/LuxuryCard";
 import { useToast } from "@/components/ui/ToastProvider";
 import { getISTDateParts } from "@/lib/financeEngine";
 import { formatINR } from "@/lib/format";
 import { useMoneyMate } from "@/lib/MoneyMateContext";
+
+interface HealthAuditCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  status: "PASS" | "WARN" | "FAIL";
+  critical: boolean;
+  detail: string;
+}
+
+interface HealthAuditReport {
+  ok: boolean;
+  status: "HEALTHY" | "DEGRADED";
+  cloudConfigured: boolean;
+  checkedAtIST: string;
+  checks: HealthAuditCheck[];
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -180,7 +201,9 @@ export function AnalyticsSyncView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [phoneTab, setPhoneTab] = useState<"IPHONE" | "ANDROID">("IPHONE");
-  const [copiedKey, setCopiedKey] = useState<"URL" | "JSON" | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"URL" | "JSON" | "HEALTH" | null>(
+    null,
+  );
   const [confirmClear, setConfirmClear] = useState(false);
   const [permissionOverride, setPermissionOverride] = useState<
     NotificationPermission | null
@@ -188,6 +211,36 @@ export function AnalyticsSyncView() {
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
+  const [healthReport, setHealthReport] = useState<HealthAuditReport | null>(
+    null,
+  );
+  const [isAuditingHealth, setIsAuditingHealth] = useState(false);
+  const [healthAuditError, setHealthAuditError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadInitialHealthAudit = async () => {
+      try {
+        const response = await fetch("/api/health", {
+          method: "GET",
+          cache: "no-store",
+        });
+        const data = (await response.json()) as HealthAuditReport;
+        if (active && Array.isArray(data.checks)) {
+          setHealthReport(data);
+          setHealthAuditError(null);
+        }
+      } catch {
+        if (active) {
+          setHealthAuditError("Unable to reach /api/health endpoint.");
+        }
+      }
+    };
+    void loadInitialHealthAudit();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleBeforeInstall = (event: Event) => {
@@ -226,6 +279,11 @@ export function AnalyticsSyncView() {
     isHydrated && typeof window !== "undefined"
       ? `${window.location.origin}/api/webhook/sms`
       : "/api/webhook/sms";
+
+  const healthMonitorUrl =
+    isHydrated && typeof window !== "undefined"
+      ? `${window.location.origin}/api/health`
+      : "/api/health";
 
   // Category Donut Chart Data
   const categoryData = useMemo<CategoryPiePoint[]>(() => {
@@ -290,7 +348,7 @@ export function AnalyticsSyncView() {
       .slice(0, 5);
   }, [state.transactions]);
 
-  const handleCopy = async (kind: "URL" | "JSON", text: string) => {
+  const handleCopy = async (kind: "URL" | "JSON" | "HEALTH", text: string) => {
     let copied = false;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -320,9 +378,14 @@ export function AnalyticsSyncView() {
 
     setCopiedKey(kind);
     showToast({
-      title: kind === "URL" ? "Webhook URL Copied" : "JSON Payload Copied",
-      description:
+      title:
         kind === "URL"
+          ? "Webhook URL Copied"
+          : kind === "HEALTH"
+            ? "Health Monitor URL Copied"
+            : "JSON Payload Copied",
+      description:
+        kind === "URL" || kind === "HEALTH"
           ? text
           : "Paste into iPhone Shortcuts or Android HTTP Forwarder.",
       variant: "info",
@@ -512,6 +575,40 @@ export function AnalyticsSyncView() {
           "Supabase env vars are not set locally. Deployed Vercel app syncs automatically.",
         variant: "info",
       });
+    }
+  };
+
+  const handleRunHealthAudit = async () => {
+    setIsAuditingHealth(true);
+    try {
+      const response = await fetch("/api/health", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const data = (await response.json()) as HealthAuditReport;
+      if (Array.isArray(data.checks)) {
+        setHealthReport(data);
+        setHealthAuditError(null);
+        showToast({
+          title:
+            data.status === "HEALTHY"
+              ? "System Health: HEALTHY"
+              : "System Health: DEGRADED",
+          description: `Verified ${data.checks.length} watchdog checks at ${data.checkedAtIST}.`,
+          variant: data.ok ? "success" : "revert",
+        });
+      } else {
+        setHealthAuditError("Unexpected response format from /api/health.");
+      }
+    } catch {
+      setHealthAuditError("Network error while running /api/health audit.");
+      showToast({
+        title: "Health Audit Failed",
+        description: "Unable to reach /api/health.",
+        variant: "revert",
+      });
+    } finally {
+      setIsAuditingHealth(false);
     }
   };
 
@@ -1073,6 +1170,138 @@ export function AnalyticsSyncView() {
                 {isInstalled || isStandaloneMode ? "Installed" : "Install App"}
               </span>
             </button>
+          </div>
+        </LuxuryCard>
+      </section>
+
+      {/* Live System Health & Watchdog Card */}
+      <section>
+        <LuxuryCard variant="ivory" padding="md" className="space-y-4">
+          <div className="flex flex-col gap-3 border-b border-ivory-border pb-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-semibold tracking-widest uppercase text-soft-black/60">
+                  Watchdog Monitor
+                </p>
+                <span
+                  data-testid="watchdog-overall-status"
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wider uppercase ${
+                    healthReport?.status === "HEALTHY"
+                      ? "bg-emerald-700/15 text-emerald-800 border border-emerald-700/30"
+                      : healthReport?.status === "DEGRADED"
+                        ? "bg-burnt/15 text-burnt-dark border border-burnt/40"
+                        : "bg-soft-black/10 text-soft-black border border-ivory-border"
+                  }`}
+                >
+                  {healthReport?.status ?? "Checking..."}
+                </span>
+              </div>
+              <h2 className="editorial-serif mt-1 flex items-center gap-2 text-xl font-semibold text-soft-black">
+                <Activity className="h-4 w-4 text-burnt" />
+                <span>Live System Health &amp; Watchdog</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-soft-black/65">
+                {healthAuditError
+                  ? healthAuditError
+                  : healthReport?.checkedAtIST
+                    ? `Last audited: ${healthReport.checkedAtIST}`
+                    : "Running initial live system check..."}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRunHealthAudit}
+              disabled={isAuditingHealth}
+              data-testid="run-health-audit-btn"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-soft-black px-4 py-2.5 text-xs font-semibold text-ivory-light transition-colors hover:bg-burnt disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-burnt ${isAuditingHealth ? "animate-spin" : ""}`}
+              />
+              <span>
+                {isAuditingHealth ? "Auditing..." : "Run Health Audit"}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {(healthReport?.checks ?? []).map((check) => {
+              const isPass = check.status === "PASS";
+              const isWarn = check.status === "WARN";
+
+              return (
+                <div
+                  key={check.id}
+                  data-testid={`health-check-${check.id}`}
+                  className="flex items-start justify-between gap-3 rounded-2xl border border-ivory-border bg-ivory-light p-3.5"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      {isPass ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                      ) : isWarn ? (
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-burnt" />
+                      ) : (
+                        <XCircle className="h-4 w-4 shrink-0 text-burnt-dark" />
+                      )}
+                      <p className="text-xs font-semibold text-soft-black">
+                        {check.label}
+                      </p>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-soft-black/70">
+                      {check.detail}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-lg px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase ${
+                      isPass
+                        ? "bg-emerald-700/15 text-emerald-800"
+                        : isWarn
+                          ? "bg-burnt/15 text-burnt-dark"
+                          : "bg-burnt text-ivory-light"
+                    }`}
+                  >
+                    {check.status}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Copyable Uptime Monitor URL */}
+          <div className="rounded-2xl border border-ivory-border bg-ivory-light p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-soft-black/70">
+                Uptime Monitor Endpoint (`GET /api/health` — returns HTTP 503 on critical fault)
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <code
+                data-testid="health-url-display"
+                className="flex-1 truncate rounded-xl border border-ivory-border bg-ivory px-3.5 py-2 font-mono text-xs text-soft-black"
+              >
+                {healthMonitorUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => handleCopy("HEALTH", healthMonitorUrl)}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-burnt px-4 py-2 text-xs font-semibold text-ivory-light transition-colors hover:bg-burnt-dark"
+              >
+                {copiedKey === "HEALTH" ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied Health URL</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Health URL</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </LuxuryCard>
       </section>
