@@ -80,7 +80,7 @@ function extractPrimaryAmount(sms: string): number {
     .trim();
 
   const verbMatch = sanitized.match(
-    /(?:debited(?:\s*by|\s*for)?|spent|paid|used\s*for|credited(?:\s*with|\s*by)?|received|emi\s*of|billed\s*for|txn\s*of|purchase\s*of)\s*(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i,
+    /(?:debited(?:\s*by|\s*for)?|sent(?:\s*by|\s*for)?|spent|paid|used\s*for|credited(?:\s*with|\s*by)?|received|emi\s*of|billed\s*for|txn\s*of|purchase\s*of)\s*(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i,
   );
   if (verbMatch?.[1]) {
     return parseNumericAmount(verbMatch[1]);
@@ -94,6 +94,36 @@ function extractPrimaryAmount(sms: string): number {
   return 0;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchBankAccountByLast4(
+  sms: string,
+  state: MoneyMateState,
+): {
+  instrumentType: InstrumentType;
+  instrumentId: string;
+  instrumentName: string;
+} | null {
+  for (const account of state.bankAccounts) {
+    const last4 = escapeRegExp(account.last4.trim());
+    if (!last4) continue;
+    const last4Pattern = new RegExp(
+      `(?:xx+|x+|\\*+|a\\/c\\s*\\*?|acct\\s*\\*?|account\\s*(?:no\\.?\\s*)?\\*?|ending\\s*(?:in\\s*)?)${last4}\\b`,
+      "i",
+    );
+    if (last4Pattern.test(sms)) {
+      return {
+        instrumentType: "BANK",
+        instrumentId: account.id,
+        instrumentName: `${account.name} •• ${account.last4}`,
+      };
+    }
+  }
+  return null;
+}
+
 function detectInstrument(
   sms: string,
   state: MoneyMateState,
@@ -103,6 +133,18 @@ function detectInstrument(
   instrumentName: string;
   matchedBnplMerchant?: string;
 } {
+  const explicitlyBankAccount =
+    /\b(?:bank\s*a\/c|a\/c|acct)\b/i.test(sms) &&
+    !/\bcredit\s*card\b/i.test(sms);
+
+  // When an alert explicitly names a Bank A/C (e.g. "From HDFC Bank A/C *1560"), match bank last4 first.
+  if (explicitlyBankAccount) {
+    const matchedBank = matchBankAccountByLast4(sms, state);
+    if (matchedBank) {
+      return matchedBank;
+    }
+  }
+
   // 1. Check BNPL providers (Navi, LazyPay, Slice, Snapmint, Simpl)
   for (const bnpl of BNPL_KEYWORDS) {
     if (bnpl.pattern.test(sms)) {
@@ -121,7 +163,9 @@ function detectInstrument(
 
   // 2. Check Credit Cards by last4 or card keyword
   for (const card of state.creditCards) {
-    const last4Pattern = new RegExp(`(?:xx|x|\\*|ending\\s*in\\s*|card\\s*)${card.last4}\\b`, "i");
+    const last4 = escapeRegExp(card.last4.trim());
+    if (!last4) continue;
+    const last4Pattern = new RegExp(`(?:xx+|x+|\\*+|ending\\s*in\\s*|card\\s*\\*?)${last4}\\b`, "i");
     if (last4Pattern.test(sms)) {
       return {
         instrumentType: "CC",
@@ -147,15 +191,9 @@ function detectInstrument(
   }
 
   // 3. Check Bank Accounts by last4 or bank keyword, fallback to primary bank account
-  for (const account of state.bankAccounts) {
-    const last4Pattern = new RegExp(`(?:xx|x|\\*|a/c\\s*|acct\\s*)${account.last4}\\b`, "i");
-    if (last4Pattern.test(sms)) {
-      return {
-        instrumentType: "BANK",
-        instrumentId: account.id,
-        instrumentName: `${account.name} •• ${account.last4}`,
-      };
-    }
+  const matchedBank = matchBankAccountByLast4(sms, state);
+  if (matchedBank) {
+    return matchedBank;
   }
 
   const sbiAccount = state.bankAccounts.find((b) => /sbi/i.test(b.name));
@@ -184,6 +222,14 @@ function detectTransactionType(sms: string): TransactionType {
     )
   ) {
     return "REPAYMENT";
+  }
+
+  if (
+    /\b(?:sent|paid|debited)\s*(?:rs\.?|inr|₹)|(?:from\s+hdfc\s+bank\s+a\/c)/i.test(
+      sms,
+    )
+  ) {
+    return "EXPENSE";
   }
 
   if (/\b(credited|salary|refund|cashback|deposited|received\s*(?:rs\.?|inr|₹))\b/i.test(sms)) {
@@ -224,8 +270,19 @@ function extractMerchantAndCategory(
     return { merchant: matchedBnplMerchant, category: "EMI & BNPL" };
   }
 
+  // Match dedicated multi-line HDFC-style recipient line: `To ANITA ARORA` (stopping before `On DD/MM/YY`, `Ref`, or newline).
+  const toLineMatch = sms.match(
+    /^[ \t]*To[ \t]+([^\r\n]+?)(?=[ \t]*(?:\bOn[ \t]+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\bRef\b|\bUTR\b|\(|$|\r?\n))/im,
+  );
+  if (toLineMatch?.[1]) {
+    const cleaned = toLineMatch[1].trim();
+    if (cleaned.length >= 2 && !/^(rs|inr|upi|a\/c)$/i.test(cleaned)) {
+      return { merchant: cleaned, category: "Other" };
+    }
+  }
+
   const merchantCapture = sms.match(
-    /(?:at|to|towards|merchant)\s+([A-Za-z0-9&.\- ]{2,28}?)(?=\s*(?:\(|on|ref|via|incl|for|avl|bal|\.|,|$))/i,
+    /\b(?:at|to|towards|merchant)[ \t]+([A-Za-z0-9&.'/\- ]{2,45}?)(?=[ \t]+(?:\bon\b|\bref\b|\butr\b|\bvia\b|\bincl\b|\bfor\b|\bavl\b|\bbal\b)|[ \t]*(?:\(|[.,]|$|\r?\n))/i,
   );
   if (merchantCapture?.[1]) {
     const cleaned = merchantCapture[1].trim();
@@ -239,7 +296,7 @@ function extractMerchantAndCategory(
 
 function extractReference(sms: string): string {
   const refMatch = sms.match(
-    /(?:ref(?:\s*no\.?|\s*id)?|utr|txn\s*id)[:\s#-]*([A-Z0-9/-]{5,24})/i,
+    /(?:ref(?:\s*no\.?|\s*id)?|utr|txn\s*id)[ \t:#.-]*([A-Z0-9/-]{5,24})/i,
   );
   if (refMatch?.[1]) {
     return refMatch[1].toUpperCase();
