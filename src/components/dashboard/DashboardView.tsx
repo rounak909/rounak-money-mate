@@ -822,8 +822,9 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               />
               <input
                 type="number"
-                min="1"
-                step="1"
+                min="0.01"
+                step="0.01"
+                inputMode="decimal"
                 placeholder="Amount ₹"
                 value={quickAmount}
                 onChange={(e) => {
@@ -836,7 +837,8 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               <input
                 type="number"
                 min="0"
-                step="1"
+                step="0.01"
+                inputMode="decimal"
                 placeholder="Fee/GST ₹"
                 value={quickFee}
                 onChange={(e) => {

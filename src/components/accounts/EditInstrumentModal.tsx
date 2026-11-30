@@ -31,6 +31,14 @@ const BNPL_PROVIDERS: BnplProvider[] = [
   "SIMPL",
 ];
 
+const BNPL_NAME_PLACEHOLDERS: Record<BnplProvider, string> = {
+  NAVI: "e.g. Navi Cash / EMI",
+  SLICE: "e.g. Slice Borrow",
+  LAZYPAY: "e.g. LazyPay PayLater",
+  SNAPMINT: "e.g. Snapmint EMI",
+  SIMPL: "e.g. Simpl PayLater",
+};
+
 const KIND_META: Record<
   InstrumentType,
   { addTitle: string; editTitle: string; icon: typeof Landmark }
@@ -79,7 +87,7 @@ function EditInstrumentForm({
   const [bankLast4, setBankLast4] = useState(bankItem?.last4 ?? "");
   const [bankUpi, setBankUpi] = useState(bankItem?.upiId ?? "");
   const [bankOpening, setBankOpening] = useState(
-    String(bankItem?.openingBalance ?? 10000),
+    bankItem !== undefined ? String(bankItem.openingBalance) : "",
   );
   const [bankPrimary, setBankPrimary] = useState(Boolean(bankItem?.isPrimary));
 
@@ -87,8 +95,12 @@ function EditInstrumentForm({
   const ccItem = target.kind === "CC" ? target.item : undefined;
   const [ccName, setCcName] = useState(ccItem?.name ?? "");
   const [ccLast4, setCcLast4] = useState(ccItem?.last4 ?? "");
-  const [ccLimit, setCcLimit] = useState(String(ccItem?.limit ?? 100000));
-  const [ccUsed, setCcUsed] = useState(String(ccItem?.used ?? 0));
+  const [ccLimit, setCcLimit] = useState(
+    ccItem !== undefined ? String(ccItem.limit) : "",
+  );
+  const [ccUsed, setCcUsed] = useState(
+    ccItem !== undefined ? String(ccItem.used) : "",
+  );
   const [ccDueDay, setCcDueDay] = useState(String(ccItem?.dueDateDay ?? 5));
   const [ccCycleDay, setCcCycleDay] = useState(
     String(ccItem?.billingCycleDay ?? 18),
@@ -100,8 +112,12 @@ function EditInstrumentForm({
     bnplItem?.provider ?? "NAVI",
   );
   const [bnplName, setBnplName] = useState(bnplItem?.name ?? "");
-  const [bnplLimit, setBnplLimit] = useState(String(bnplItem?.limit ?? 25000));
-  const [bnplUsed, setBnplUsed] = useState(String(bnplItem?.used ?? 0));
+  const [bnplLimit, setBnplLimit] = useState(
+    bnplItem !== undefined ? String(bnplItem.limit) : "",
+  );
+  const [bnplUsed, setBnplUsed] = useState(
+    bnplItem !== undefined ? String(bnplItem.used) : "",
+  );
   const [bnplDueDay, setBnplDueDay] = useState(
     String(bnplItem?.dueDateDay ?? 5),
   );
@@ -164,7 +180,7 @@ function EditInstrumentForm({
 
     if (target.kind === "CC") {
       const limit = Number.parseFloat(ccLimit);
-      const used = Number.parseFloat(ccUsed);
+      const used = ccUsed.trim() ? Number.parseFloat(ccUsed) : 0;
       const dueDateDay = Number.parseInt(ccDueDay, 10);
       const billingCycleDay = Number.parseInt(ccCycleDay, 10);
 
@@ -216,7 +232,7 @@ function EditInstrumentForm({
 
     // BNPL
     const limit = Number.parseFloat(bnplLimit);
-    const used = Number.parseFloat(bnplUsed);
+    const used = bnplUsed.trim() ? Number.parseFloat(bnplUsed) : 0;
     const dueDateDay = Number.parseInt(bnplDueDay, 10);
     const emiMonthly = bnplEmi.trim() ? Number.parseFloat(bnplEmi) : undefined;
 
@@ -333,7 +349,9 @@ function EditInstrumentForm({
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="e.g. 10000"
                     value={bankOpening}
                     onChange={(e) => setBankOpening(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-sm font-semibold outline-none focus:border-burnt"
@@ -402,8 +420,10 @@ function EditInstrumentForm({
                   </label>
                   <input
                     type="number"
-                    min="1"
-                    step="1"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="e.g. 100000"
                     value={ccLimit}
                     onChange={(e) => setCcLimit(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-sm font-semibold outline-none focus:border-burnt"
@@ -416,7 +436,9 @@ function EditInstrumentForm({
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={ccUsed}
                     onChange={(e) => setCcUsed(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-sm font-semibold outline-none focus:border-burnt"
@@ -481,7 +503,7 @@ function EditInstrumentForm({
                   </label>
                   <input
                     type="text"
-                    placeholder="Navi Cash / EMI"
+                    placeholder={BNPL_NAME_PLACEHOLDERS[bnplProvider]}
                     value={bnplName}
                     onChange={(e) => setBnplName(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 text-sm font-medium outline-none focus:border-burnt"
@@ -495,8 +517,10 @@ function EditInstrumentForm({
                   </label>
                   <input
                     type="number"
-                    min="1"
-                    step="1"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="e.g. 25000"
                     value={bnplLimit}
                     onChange={(e) => setBnplLimit(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-sm font-semibold outline-none focus:border-burnt"
@@ -509,7 +533,9 @@ function EditInstrumentForm({
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={bnplUsed}
                     onChange={(e) => setBnplUsed(e.target.value)}
                     className="mt-1.5 w-full rounded-xl border border-ivory-border bg-ivory-light px-3.5 py-2.5 font-mono text-sm font-semibold outline-none focus:border-burnt"
@@ -537,7 +563,8 @@ function EditInstrumentForm({
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
+                    inputMode="decimal"
                     placeholder="0"
                     value={bnplEmi}
                     onChange={(e) => setBnplEmi(e.target.value)}

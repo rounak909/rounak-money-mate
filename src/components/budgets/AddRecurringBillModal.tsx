@@ -174,8 +174,9 @@ function AddRecurringBillForm({ onClose }: { onClose: () => void }) {
               <input
                 id="bill-amount-input"
                 type="number"
-                min="1"
-                step="1"
+                min="0.01"
+                step="0.01"
+                inputMode="decimal"
                 placeholder="999"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}

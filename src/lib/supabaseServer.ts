@@ -209,6 +209,7 @@ export async function markSmsEventsConsumed(ids: string[]): Promise<void> {
 
 /**
  * Deduplicates and applies a parsed SMS transaction onto a MoneyMateState snapshot.
+ * Skips alerts matching an existing non-empty `ref` or matching `(type, instrumentId, amount)` within 5 minutes.
  */
 export function applyParsedSmsToCloudState(
   state: MoneyMateState,
@@ -216,18 +217,34 @@ export function applyParsedSmsToCloudState(
   eventId: string,
 ): { nextState: MoneyMateState; transaction: Transaction; applied: boolean } {
   const txId = parsedTx.id && parsedTx.id.trim() ? parsedTx.id : eventId;
+  const normalizedParsedRef = (parsedTx.ref ?? "").trim().toLowerCase();
+  const incomingTs = Date.parse(parsedTx.timestamp);
 
   const alreadyExists = state.transactions.some((existing) => {
-    if (existing.id === txId || existing.id === eventId) return true;
+    if (existing.id === txId || existing.id === eventId) {
+      return true;
+    }
+
+    const existingRef = (existing.ref ?? "").trim().toLowerCase();
+    if (normalizedParsedRef && existingRef && existingRef === normalizedParsedRef) {
+      return true;
+    }
+
+    const existingTs = Date.parse(existing.timestamp);
+    const withinFiveMinutes =
+      Number.isFinite(existingTs) &&
+      Number.isFinite(incomingTs) &&
+      Math.abs(incomingTs - existingTs) <= 5 * 60 * 1000;
+
     if (
-      parsedTx.ref &&
-      existing.ref === parsedTx.ref &&
-      existing.amount === parsedTx.amount &&
-      existing.merchant === parsedTx.merchant &&
-      existing.instrumentId === parsedTx.instrumentId
+      withinFiveMinutes &&
+      existing.type === parsedTx.type &&
+      existing.instrumentId === parsedTx.instrumentId &&
+      Math.abs(existing.amount - parsedTx.amount) < 0.005
     ) {
       return true;
     }
+
     return false;
   });
 

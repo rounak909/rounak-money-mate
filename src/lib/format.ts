@@ -1,5 +1,5 @@
 export interface FormatINROptions {
-  /** Number of decimal places to display (default: 0). */
+  /** Number of decimal places to display (default: auto — 0 for whole rupees, 2 when paise are present). */
   decimals?: number;
   /** Prefix positive non-zero values with "+" when true. */
   showSign?: boolean;
@@ -8,40 +8,43 @@ export interface FormatINROptions {
 }
 
 /**
- * Formats a numeric amount into Indian Rupee (en-IN) currency string, e.g. ₹9,750.
+ * Formats a numeric amount into Indian Rupee (en-IN) currency string, e.g. ₹9,750 or ₹2,139.28.
  */
 export function formatINR(
   amount: number,
   options: FormatINROptions = {},
 ): string {
-  const { decimals = 0, showSign = false, compact = false } = options;
+  const { decimals, showSign = false, compact = false } = options;
 
   if (!Number.isFinite(amount)) {
     return "₹0";
   }
 
-  const isNegative = amount < 0;
-  const absValue = Math.abs(amount);
-  const signPrefix = isNegative ? "-" : showSign && amount > 0 ? "+" : "";
+  const roundedAbs = Math.round(Math.abs(amount) * 100) / 100;
+  const isNegative = amount < 0 && roundedAbs > 0;
+  const signPrefix = isNegative ? "-" : showSign && roundedAbs > 0 ? "+" : "";
 
   if (compact) {
-    if (absValue >= 1_00_00_000) {
-      return `${signPrefix}₹${(absValue / 1_00_00_000).toFixed(2)}Cr`;
+    if (roundedAbs >= 1_00_00_000) {
+      return `${signPrefix}₹${(roundedAbs / 1_00_00_000).toFixed(2)}Cr`;
     }
-    if (absValue >= 1_00_000) {
-      return `${signPrefix}₹${(absValue / 1_00_000).toFixed(2)}L`;
+    if (roundedAbs >= 1_00_000) {
+      return `${signPrefix}₹${(roundedAbs / 1_00_000).toFixed(2)}L`;
     }
-    if (absValue >= 1_000) {
-      return `${signPrefix}₹${(absValue / 1_000).toFixed(1)}K`;
+    if (roundedAbs >= 1_000) {
+      return `${signPrefix}₹${(roundedAbs / 1_000).toFixed(1)}K`;
     }
   }
+
+  const hasPaise = !Number.isInteger(roundedAbs);
+  const resolvedDecimals = decimals !== undefined ? decimals : hasPaise ? 2 : 0;
 
   const formatted = new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(absValue);
+    minimumFractionDigits: resolvedDecimals,
+    maximumFractionDigits: resolvedDecimals,
+  }).format(roundedAbs);
 
   return `${signPrefix}${formatted}`;
 }

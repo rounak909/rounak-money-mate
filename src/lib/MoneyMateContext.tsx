@@ -176,6 +176,7 @@ let cloudEnabledFlag: boolean | null = null;
 let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingCloudSaveState: MoneyMateState | null = null;
 let lastCloudPullTimestampMs = 0;
+let localMutationVersion = 0;
 
 function updateCloudStatus(patch: Partial<CloudSyncSnapshot>): void {
   cloudStatusCache = { ...cloudStatusCache, ...patch };
@@ -288,6 +289,10 @@ async function performCloudPullFromServer(showSpinner: boolean): Promise<{
       await pushStateToCloud(stateToFlush);
     }
 
+    // Capture mutation version right before network pull so any local edit/add/delete
+    // started while GET /api/state is in flight is never overwritten by a stale response.
+    const pullStartVersion = localMutationVersion;
+
     const response = await fetch("/api/state", {
       method: "GET",
       cache: "no-store",
@@ -315,6 +320,13 @@ async function performCloudPullFromServer(showSpinner: boolean): Promise<{
     if (!enabled) {
       updateCloudStatus({ cloudEnabled: false, cloudSyncError: null });
       return { syncedCount: 0, transactions: [], cloudEnabled: false };
+    }
+
+    if (localMutationVersion !== pullStartVersion) {
+      // A newer local add/edit/delete occurred during GET /api/state — ignore stale cloud payload.
+      scheduleCloudSave(readClientState());
+      updateCloudStatus({ cloudEnabled: true, cloudSyncError: null });
+      return { syncedCount: 0, transactions: [], cloudEnabled: true };
     }
 
     lastCloudPullTimestampMs = Date.now();
@@ -408,6 +420,7 @@ function readClientState(): MoneyMateState {
 function updateClientState(
   updater: (prev: MoneyMateState) => MoneyMateState,
 ): void {
+  localMutationVersion += 1;
   const prev = readClientState();
   const next = updater(prev);
   clientStateCache = next;

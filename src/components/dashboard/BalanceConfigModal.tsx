@@ -135,7 +135,8 @@ function BalanceConfigForm({
                 id="opening-balance-input"
                 type="number"
                 min="0"
-                step="1"
+                step="0.01"
+                inputMode="decimal"
                 value={openingBalance}
                 onChange={(event) => {
                   setOpeningBalance(event.target.value);
@@ -162,8 +163,9 @@ function BalanceConfigForm({
             <input
               id="daily-limit-input"
               type="number"
-              min="1"
-              step="1"
+              min="0.01"
+              step="0.01"
+              inputMode="decimal"
               value={dailyLimit}
               onChange={(event) => {
                 setDailyLimit(event.target.value);

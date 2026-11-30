@@ -162,6 +162,24 @@ export async function POST(request: Request) {
       });
 
       const liveBalance = computeTotalLiquidBalance(nextState);
+
+      if (!applied) {
+        return NextResponse.json(
+          {
+            ok: true,
+            cloudEnabled: true,
+            eventId,
+            parsedTransaction: transaction,
+            liveBalance,
+            duplicateSkipped: true,
+            deduplicated: true,
+            notificationText: "Money Mate: Duplicate alert skipped.",
+            updatedAt: null,
+          },
+          { status: 200 },
+        );
+      }
+
       const notificationText = buildNotificationText(transaction, liveBalance);
 
       return NextResponse.json(
@@ -171,9 +189,10 @@ export async function POST(request: Request) {
           eventId,
           parsedTransaction: transaction,
           liveBalance,
+          duplicateSkipped: false,
+          deduplicated: false,
           notificationText,
           updatedAt,
-          deduplicated: !applied,
         },
         { status: 200 },
       );
@@ -218,10 +237,9 @@ export async function POST(request: Request) {
     item.id,
   );
   const liveBalance = computeTotalLiquidBalance(localResult.nextState);
-  const notificationText = buildNotificationText(
-    localResult.transaction,
-    liveBalance,
-  );
+  const notificationText = localResult.applied
+    ? buildNotificationText(localResult.transaction, liveBalance)
+    : "Money Mate: Duplicate alert skipped.";
 
   return NextResponse.json(
     {
@@ -231,6 +249,7 @@ export async function POST(request: Request) {
       parsedTransaction: parsed.transaction,
       queuedCount,
       liveBalance,
+      duplicateSkipped: !localResult.applied,
       notificationText,
     },
     { status: 200 },

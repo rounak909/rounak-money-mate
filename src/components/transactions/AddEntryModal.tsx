@@ -409,8 +409,9 @@ function AddEntryForm({
                   <input
                     id="entry-exp-base"
                     type="number"
-                    min="1"
+                    min="0.01"
                     step="0.01"
+                    inputMode="decimal"
                     placeholder="228"
                     value={expBaseAmount}
                     onChange={(e) => setExpBaseAmount(e.target.value)}
@@ -429,6 +430,7 @@ function AddEntryForm({
                     type="number"
                     min="0"
                     step="0.01"
+                    inputMode="decimal"
                     placeholder="0"
                     value={expFeeAmount}
                     onChange={(e) => setExpFeeAmount(e.target.value)}
@@ -600,8 +602,9 @@ function AddEntryForm({
                   <input
                     id="entry-inc-amount"
                     type="number"
-                    min="1"
+                    min="0.01"
                     step="0.01"
+                    inputMode="decimal"
                     placeholder="25000"
                     value={incAmount}
                     onChange={(e) => setIncAmount(e.target.value)}
@@ -690,8 +693,9 @@ function AddEntryForm({
                   <input
                     id="entry-repay-amount"
                     type="number"
-                    min="1"
+                    min="0.01"
                     step="0.01"
+                    inputMode="decimal"
                     placeholder="2000"
                     value={repayAmount}
                     onChange={(e) => setRepayAmount(e.target.value)}
@@ -710,6 +714,7 @@ function AddEntryForm({
                     type="number"
                     min="0"
                     step="0.01"
+                    inputMode="decimal"
                     placeholder="0"
                     value={repayFee}
                     onChange={(e) => setRepayFee(e.target.value)}
