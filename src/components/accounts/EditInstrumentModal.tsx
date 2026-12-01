@@ -29,7 +29,17 @@ const BNPL_PROVIDERS: BnplProvider[] = [
   "LAZYPAY",
   "SNAPMINT",
   "SIMPL",
+  "PAYTM_POSTPAID",
 ];
+
+const BNPL_PROVIDER_LABELS: Record<BnplProvider, string> = {
+  NAVI: "Navi",
+  SLICE: "Slice",
+  LAZYPAY: "LazyPay",
+  SNAPMINT: "Snapmint",
+  SIMPL: "Simpl",
+  PAYTM_POSTPAID: "Paytm Postpaid",
+};
 
 const BNPL_NAME_PLACEHOLDERS: Record<BnplProvider, string> = {
   NAVI: "e.g. Navi Cash / EMI",
@@ -37,6 +47,7 @@ const BNPL_NAME_PLACEHOLDERS: Record<BnplProvider, string> = {
   LAZYPAY: "e.g. LazyPay PayLater",
   SNAPMINT: "e.g. Snapmint EMI",
   SIMPL: "e.g. Simpl PayLater",
+  PAYTM_POSTPAID: "e.g. Paytm Postpaid",
 };
 
 const KIND_META: Record<
@@ -492,7 +503,7 @@ function EditInstrumentForm({
                   >
                     {BNPL_PROVIDERS.map((p) => (
                       <option key={p} value={p}>
-                        {p}
+                        {BNPL_PROVIDER_LABELS[p]}
                       </option>
                     ))}
                   </select>

@@ -6,7 +6,10 @@ import {
 } from "@/lib/financeEngine";
 import { formatINR } from "@/lib/format";
 import { generateId } from "@/lib/id";
-import { parseIndianFinanceSms } from "@/lib/smsParser";
+import {
+  isPromotionalMessage,
+  parseIndianFinanceSms,
+} from "@/lib/smsParser";
 import {
   applyParsedSmsToCloudState,
   insertSmsEvent,
@@ -52,7 +55,7 @@ function buildNotificationText(
   });
 
   if (transaction.type === "INCOME") {
-    return `Money Mate: +${amountFormatted} ${transaction.merchant} credited! Live Balance: ${balanceFormatted}`;
+    return `Money Mate: +${amountFormatted} credited! Live Balance: ${balanceFormatted}`;
   }
 
   if (transaction.type === "REPAYMENT") {
@@ -116,6 +119,17 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { ok: false, error: "Field `smsText` is required and cannot be empty." },
       { status: 400 },
+    );
+  }
+
+  if (isPromotionalMessage(smsText)) {
+    return NextResponse.json(
+      {
+        ok: true,
+        ignoredPromo: true,
+        notificationText: "",
+      },
+      { status: 200 },
     );
   }
 

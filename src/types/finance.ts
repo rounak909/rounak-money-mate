@@ -2,7 +2,13 @@ export type InstrumentType = "BANK" | "CC" | "BNPL";
 
 export type TransactionType = "EXPENSE" | "INCOME" | "REPAYMENT";
 
-export type BnplProvider = "NAVI" | "SLICE" | "LAZYPAY" | "SNAPMINT" | "SIMPL";
+export type BnplProvider =
+  | "NAVI"
+  | "SLICE"
+  | "LAZYPAY"
+  | "SNAPMINT"
+  | "SIMPL"
+  | "PAYTM_POSTPAID";
 
 export type TransactionCategory =
   | "Food & Dining"

@@ -10,7 +10,19 @@ import type {
 export interface ParsedSmsResult {
   success: boolean;
   transaction?: Omit<Transaction, "id">;
+  ignoredPromo?: boolean;
   error?: string;
+}
+
+const PROMO_FILTER_PATTERN =
+  /\b(?:view\s+this\s+message\s+in\s+html|get\s+up\s*to|pre[-\s]?approved|upgrade\s+your\s+limit|claim\s+now|unsubscribe|offer\s+valid)\b/i;
+
+/**
+ * Returns true when an incoming SMS or forwarded email is promotional/marketing spam
+ * rather than a transactional bank/UPI/BNPL alert.
+ */
+export function isPromotionalMessage(rawText: string): boolean {
+  return PROMO_FILTER_PATTERN.test(rawText);
 }
 
 interface MerchantRule {
@@ -40,6 +52,11 @@ const BNPL_KEYWORDS: Array<{ provider: BnplProvider; pattern: RegExp; defaultMer
   { provider: "SLICE", pattern: /\bslice\b/i, defaultMerchant: "Slice Split EMI" },
   { provider: "SNAPMINT", pattern: /\bsnapmint\b/i, defaultMerchant: "Snapmint EMI" },
   { provider: "SIMPL", pattern: /\bsimpl\b/i, defaultMerchant: "Simpl PayLater" },
+  {
+    provider: "PAYTM_POSTPAID",
+    pattern: /\b(?:paytm\s*postpaid|postpaid)\b/i,
+    defaultMerchant: "Paytm Postpaid",
+  },
 ];
 
 function parseNumericAmount(raw: string): number {
@@ -145,8 +162,15 @@ function detectInstrument(
     }
   }
 
-  // 1. Check BNPL providers (Navi, LazyPay, Slice, Snapmint, Simpl)
+  // 1. Check BNPL providers (Navi, LazyPay, Slice, Snapmint, Simpl, Paytm Postpaid)
+  const isTelecomPostpaid =
+    /\b(?:airtel|jio|vi|vodafone|bsnl|mtnl)\s+postpaid\b/i.test(sms) &&
+    !/\bpaytm\s*postpaid\b/i.test(sms);
+
   for (const bnpl of BNPL_KEYWORDS) {
+    if (bnpl.provider === "PAYTM_POSTPAID" && isTelecomPostpaid) {
+      continue;
+    }
     if (bnpl.pattern.test(sms)) {
       const app =
         state.bnplApps.find((item) => item.provider === bnpl.provider) ?? state.bnplApps[0];
@@ -217,7 +241,7 @@ function detectInstrument(
 
 function detectTransactionType(sms: string): TransactionType {
   if (
-    /\b(repayment|bill\s*payment|card\s*payment|paid\s*towards\s*(?:credit\s*card|navi|lazypay|slice|snapmint|simpl))\b/i.test(
+    /\b(repayment|bill\s*payment|card\s*payment|paid\s*towards\s*(?:credit\s*card|navi|lazypay|slice|snapmint|simpl|paytm\s*postpaid|postpaid))\b/i.test(
       sms,
     )
   ) {
@@ -232,7 +256,11 @@ function detectTransactionType(sms: string): TransactionType {
     return "EXPENSE";
   }
 
-  if (/\b(credited|salary|refund|cashback|deposited|received\s*(?:rs\.?|inr|₹))\b/i.test(sms)) {
+  if (
+    /\b(credit\s*alert|credited|salary|refund|cashback|deposited|received\s*(?:rs\.?|inr|₹))\b/i.test(
+      sms,
+    )
+  ) {
     return "INCOME";
   }
 
@@ -251,6 +279,24 @@ function extractMerchantAndCategory(
     if (/\b(refund|cashback)\b/i.test(sms)) {
       return { merchant: "Merchant Refund / Cashback", category: "Refund & Cashback" };
     }
+
+    const fromSenderMatch = sms.match(
+      /\b(?:from|by)[ \t]+([^\r\n(]+?)(?=[ \t]+(?:\bon\b|\bref\b|\butr\b|\bvia\b|\bin\b|\bat\b|\bavl\b|\bbal\b|\bupi\b)|[ \t]*(?:\(|[.,]|$|\r?\n))/i,
+    );
+    if (fromSenderMatch?.[1]) {
+      const cleaned = fromSenderMatch[1].trim();
+      if (
+        cleaned.length >= 2 &&
+        !/\b(?:a\/c|acct|account)\b/i.test(cleaned)
+      ) {
+        return { merchant: cleaned, category: "Salary & Income" };
+      }
+    }
+
+    return {
+      merchant: /\bupi\b/i.test(sms) ? "UPI Credit" : "Bank Credit",
+      category: "Salary & Income",
+    };
   }
 
   if (txType === "REPAYMENT") {
@@ -301,11 +347,19 @@ function extractReference(sms: string): string {
   if (refMatch?.[1]) {
     return refMatch[1].toUpperCase();
   }
+
+  const upiRefMatch = sms.match(
+    /\bupi[ \t:#-]*(?:ref(?:[ \t]*(?:no\.?|id))?[ \t:#.-]*)?(\d{6,20})\b/i,
+  );
+  if (upiRefMatch?.[1]) {
+    return upiRefMatch[1].toUpperCase();
+  }
+
   return `SMS/${Date.now().toString().slice(-8)}`;
 }
 
 /**
- * Parses Indian Bank, UPI, Credit Card, and BNPL/EMI (Navi, Slice, LazyPay, Snapmint) SMS alerts
+ * Parses Indian Bank, UPI, Credit Card, and BNPL/EMI (Navi, Slice, LazyPay, Snapmint, Paytm Postpaid) SMS alerts
  * into a structured Money Mate transaction payload.
  */
 export function parseIndianFinanceSms(
@@ -315,6 +369,14 @@ export function parseIndianFinanceSms(
   const trimmed = rawSms.trim();
   if (!trimmed) {
     return { success: false, error: "SMS text cannot be empty." };
+  }
+
+  if (isPromotionalMessage(trimmed)) {
+    return {
+      success: false,
+      ignoredPromo: true,
+      error: "Promotional or marketing message ignored.",
+    };
   }
 
   const amount = extractPrimaryAmount(trimmed);

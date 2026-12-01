@@ -531,7 +531,7 @@ export function AccountsView() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold tracking-widest uppercase text-soft-black/60">
-              Section 3 • Navi, LazyPay, Slice &amp; Snapmint
+              Section 3 • Navi, LazyPay, Slice, Snapmint &amp; Paytm Postpaid
             </p>
             <h2 className="editorial-serif text-2xl font-semibold text-soft-black">
               BNPL, Credit Lines &amp; EMI Apps
@@ -552,7 +552,7 @@ export function AccountsView() {
             <p className="text-sm font-medium text-soft-black/75">
               No BNPL or EMI apps added yet. Click{" "}
               <strong className="text-soft-black">+ Add BNPL / EMI App</strong>{" "}
-              above to track Navi, LazyPay, Slice, Snapmint, or Simpl.
+              above to track Navi, LazyPay, Slice, Snapmint, Simpl, or Paytm Postpaid.
             </p>
           </LuxuryCard>
         ) : (
@@ -577,7 +577,11 @@ export function AccountsView() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <LuxuryBadge variant="black">{app.provider}</LuxuryBadge>
+                        <LuxuryBadge variant="black">
+                          {app.provider === "PAYTM_POSTPAID"
+                            ? "Paytm Postpaid"
+                            : app.provider}
+                        </LuxuryBadge>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${utilMeta.badgeClass}`}
                         >
