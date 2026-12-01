@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  applyStatementUpdateToInstruments,
   applyTransactionToInstruments,
   computeBankAccountBalance,
   computeDailyAllowance,
@@ -921,6 +922,15 @@ export function MoneyMateProvider({ children }: { children: ReactNode }) {
     (rawSms: string): ParsedSmsResult & { addedTransaction?: Transaction } => {
       const current = readClientState();
       const parsed = parseIndianFinanceSms(rawSms, current);
+      if (parsed.success && parsed.statementUpdate) {
+        const nowIso = new Date().toISOString();
+        const stmt = parsed.statementUpdate;
+        updateClientState((prev) => ({
+          ...applyStatementUpdateToInstruments(prev, stmt),
+          lastSyncedAt: nowIso,
+        }));
+        return parsed;
+      }
       if (!parsed.success || !parsed.transaction) {
         return parsed;
       }

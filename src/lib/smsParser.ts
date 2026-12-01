@@ -7,15 +7,28 @@ import type {
   TransactionType,
 } from "@/types/finance";
 
+export interface ParsedStatementUpdate {
+  instrumentType: "CC" | "BNPL";
+  instrumentId: string;
+  instrumentName: string;
+  dueAmount: number;
+  dueDateDay?: number;
+}
+
 export interface ParsedSmsResult {
   success: boolean;
   transaction?: Omit<Transaction, "id">;
+  statementUpdate?: ParsedStatementUpdate;
   ignoredPromo?: boolean;
+  ignoredOtp?: boolean;
+  ignoredUnlinkedAccount?: boolean;
   error?: string;
 }
 
 const PROMO_FILTER_PATTERN =
   /\b(?:view\s+this\s+message\s+in\s+html|get\s+up\s*to|pre[-\s]?approved|upgrade\s+your\s+limit|claim\s+now|unsubscribe|offer\s+valid)\b/i;
+
+const OTP_FILTER_PATTERN = /\b(?:otp|one[-\s]?time\s+password)\b/i;
 
 /**
  * Returns true when an incoming SMS or forwarded email is promotional/marketing spam
@@ -23,6 +36,13 @@ const PROMO_FILTER_PATTERN =
  */
 export function isPromotionalMessage(rawText: string): boolean {
   return PROMO_FILTER_PATTERN.test(rawText);
+}
+
+/**
+ * Returns true when an incoming SMS is a one-time verification password (OTP) alert.
+ */
+export function isOtpMessage(rawText: string): boolean {
+  return OTP_FILTER_PATTERN.test(rawText);
 }
 
 interface MerchantRule {
@@ -172,8 +192,9 @@ function detectInstrument(
       continue;
     }
     if (bnpl.pattern.test(sms)) {
-      const app =
-        state.bnplApps.find((item) => item.provider === bnpl.provider) ?? state.bnplApps[0];
+      const app = state.bnplApps.find(
+        (item) => item.provider === bnpl.provider || bnpl.pattern.test(item.name),
+      );
       if (app) {
         return {
           instrumentType: "BNPL",
@@ -358,9 +379,154 @@ function extractReference(sms: string): string {
   return `SMS/${Date.now().toString().slice(-8)}`;
 }
 
+function extractExplicitBankLast4Mentions(sms: string): string[] {
+  const mentions: string[] = [];
+  const regex =
+    /\b(?:bank\s*a\/c|a\/c(?:\s*no\.?)?|acct(?:\s*no\.?)?|account(?:\s*no\.?)?)\b[^\d\r\n]{0,16}(?:xx+|x+|\*+)?(\d{4})\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(sms)) !== null) {
+    if (match[1]) {
+      mentions.push(match[1]);
+    }
+  }
+  return mentions;
+}
+
+function hasUnlinkedBankAccountMention(
+  sms: string,
+  state: MoneyMateState,
+): boolean {
+  if (/\bcredit\s*card\b/i.test(sms)) {
+    return false;
+  }
+
+  const mentions = extractExplicitBankLast4Mentions(sms);
+  if (mentions.length === 0) {
+    return false;
+  }
+
+  const knownBankSuffixes = new Set(
+    state.bankAccounts.map((acc) => acc.last4.trim()),
+  );
+  return !mentions.some((digits) => knownBankSuffixes.has(digits));
+}
+
+function parseStatementDueAlert(
+  sms: string,
+  state: MoneyMateState,
+): ParsedStatementUpdate | null {
+  const hasStatementCue =
+    /\b(?:statement|bill|total\s*(?:amount|amt)?\s*due|min(?:imum)?\s*(?:amount|amt)?\s*due|emi\s*(?:is)?\s*due)\b/i.test(
+      sms,
+    );
+  const hasDueCue =
+    /\b(?:is\s+due\s+on|due\s+on|due\s+date|due\s+by|statement\s+(?:of|for|generated)|bill\s+(?:of|for|generated)|amount\s+due)\b/i.test(
+      sms,
+    );
+  const isActualTransaction =
+    /\b(?:debited|credited|sent|received|payment\s+received|thank\s+you\s+for\s+(?:your\s+)?payment)\b/i.test(
+      sms,
+    );
+
+  if (!hasStatementCue || !hasDueCue || isActualTransaction) {
+    return null;
+  }
+
+  const specificDueMatch = sms.match(
+    /(?:total\s*(?:amount|amt)?\s*due|statement\s*(?:of|for)?|bill\s*(?:of|for)?|amount\s*due)\s*(?:is|:|of)?\s*(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i,
+  );
+  const dueAmount = specificDueMatch?.[1]
+    ? parseNumericAmount(specificDueMatch[1])
+    : extractPrimaryAmount(sms);
+
+  if (dueAmount <= 0) {
+    return null;
+  }
+
+  const dueDayMatch = sms.match(
+    /\b(?:is\s+)?due\s*(?:date|on|by)?[:\s-]*(\d{1,2})(?:st|nd|rd|th)?(?:\s*(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|[/-]\d{1,2}(?:[/-]\d{2,4})?)?\b/i,
+  );
+  const parsedDueDay = dueDayMatch?.[1] ? Number.parseInt(dueDayMatch[1], 10) : NaN;
+  const dueDateDay =
+    Number.isInteger(parsedDueDay) && parsedDueDay >= 1 && parsedDueDay <= 31
+      ? parsedDueDay
+      : undefined;
+
+  const detected = detectInstrument(sms, state);
+  if (detected.instrumentType === "BNPL" || detected.instrumentType === "CC") {
+    return {
+      instrumentType: detected.instrumentType,
+      instrumentId: detected.instrumentId,
+      instrumentName: detected.instrumentName,
+      dueAmount,
+      ...(dueDateDay !== undefined ? { dueDateDay } : {}),
+    };
+  }
+
+  return null;
+}
+
+function detectBankToBnplRepayment(
+  sms: string,
+  state: MoneyMateState,
+): {
+  bnplId: string;
+  bnplName: string;
+  sourceBankId: string;
+} | null {
+  const isOutgoingBankTransfer =
+    /\b(?:sent|paid|debited|transferred)\b/i.test(sms) &&
+    (/\b(?:bank\s*a\/c|a\/c|acct|account)\b/i.test(sms) || /\bfrom\b/i.test(sms));
+
+  if (!isOutgoingBankTransfer) {
+    return null;
+  }
+
+  const matchedBank = matchBankAccountByLast4(sms, state);
+  const fallbackPrimaryBankId =
+    state.bankAccounts.find((b) => b.isPrimary)?.id ?? state.bankAccounts[0]?.id;
+  const sourceBankId = matchedBank?.instrumentId ?? fallbackPrimaryBankId;
+  if (!sourceBankId) {
+    return null;
+  }
+
+  const toLineRecipient =
+    sms.match(/^[ \t]*To[ \t]+([^\r\n]+)/im)?.[1] ??
+    sms.match(/\b(?:to|towards)[ \t]+([^\r\n.,(]+)/i)?.[1] ??
+    "";
+
+  if (!toLineRecipient) {
+    return null;
+  }
+
+  const isTelecomPostpaid =
+    /\b(?:airtel|jio|vi|vodafone|bsnl|mtnl)\s+postpaid\b/i.test(toLineRecipient) &&
+    !/\bpaytm\s*postpaid\b/i.test(toLineRecipient);
+
+  for (const bnpl of BNPL_KEYWORDS) {
+    if (bnpl.provider === "PAYTM_POSTPAID" && isTelecomPostpaid) {
+      continue;
+    }
+    if (bnpl.pattern.test(toLineRecipient)) {
+      const app = state.bnplApps.find(
+        (item) => item.provider === bnpl.provider || bnpl.pattern.test(item.name),
+      );
+      if (app) {
+        return {
+          bnplId: app.id,
+          bnplName: app.name,
+          sourceBankId,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Parses Indian Bank, UPI, Credit Card, and BNPL/EMI (Navi, Slice, LazyPay, Snapmint, Paytm Postpaid) SMS alerts
- * into a structured Money Mate transaction payload.
+ * into a structured Money Mate transaction or statement bill-due payload.
  */
 export function parseIndianFinanceSms(
   rawSms: string,
@@ -379,6 +545,30 @@ export function parseIndianFinanceSms(
     };
   }
 
+  if (isOtpMessage(trimmed)) {
+    return {
+      success: false,
+      ignoredOtp: true,
+      error: "OTP verification alert ignored.",
+    };
+  }
+
+  if (hasUnlinkedBankAccountMention(trimmed, state)) {
+    return {
+      success: false,
+      ignoredUnlinkedAccount: true,
+      error: "Alert mentions a bank account that is not linked in Money Mate.",
+    };
+  }
+
+  const statementUpdate = parseStatementDueAlert(trimmed, state);
+  if (statementUpdate) {
+    return {
+      success: true,
+      statementUpdate,
+    };
+  }
+
   const amount = extractPrimaryAmount(trimmed);
   if (amount <= 0) {
     return {
@@ -390,6 +580,31 @@ export function parseIndianFinanceSms(
   const { feeOrTaxAmount, feeLabel } = extractFeeOrTax(trimmed);
   const safeFee = feeOrTaxAmount > 0 && feeOrTaxAmount < amount ? feeOrTaxAmount : 0;
   const baseAmount = Math.round((amount - safeFee) * 100) / 100;
+  const ref = extractReference(trimmed);
+
+  const bankToBnpl = detectBankToBnplRepayment(trimmed, state);
+  if (bankToBnpl) {
+    return {
+      success: true,
+      transaction: {
+        type: "REPAYMENT",
+        merchant: `${bankToBnpl.bnplName} Repayment`,
+        amount,
+        baseAmount,
+        feeOrTaxAmount: safeFee,
+        ...(safeFee > 0 && feeLabel ? { feeLabel } : {}),
+        category: "Credit Card Repayment",
+        instrumentType: "BNPL",
+        instrumentId: bankToBnpl.bnplId,
+        instrumentName: bankToBnpl.bnplName,
+        sourceBankAccountId: bankToBnpl.sourceBankId,
+        timestamp: new Date().toISOString(),
+        ref,
+        autoCaptured: true,
+        sourceSms: trimmed,
+      },
+    };
+  }
 
   const txType = detectTransactionType(trimmed);
   const instrument = detectInstrument(trimmed, state);
@@ -398,7 +613,6 @@ export function parseIndianFinanceSms(
     txType,
     instrument.matchedBnplMerchant,
   );
-  const ref = extractReference(trimmed);
 
   const primaryBankId =
     state.bankAccounts.find((b) => b.isPrimary)?.id ?? state.bankAccounts[0]?.id;

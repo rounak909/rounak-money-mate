@@ -4,14 +4,17 @@ import {
   create10kDemoState,
   createDefaultZeroState,
 } from "@/lib/financeEngine";
-import { formatINR } from "@/lib/format";
+import { formatINR, formatOrdinalDay } from "@/lib/format";
 import { generateId } from "@/lib/id";
 import {
+  isOtpMessage,
   isPromotionalMessage,
   parseIndianFinanceSms,
+  type ParsedStatementUpdate,
 } from "@/lib/smsParser";
 import {
   applyParsedSmsToCloudState,
+  applyStatementUpdateToCloudState,
   insertSmsEvent,
   isSupabaseConfigured,
   loadCloudState,
@@ -63,6 +66,14 @@ function buildNotificationText(
   }
 
   return `Money Mate: -${amountFormatted} ${transaction.merchant} auto-deducted! Live Balance: ${balanceFormatted}`;
+}
+
+function buildStatementNotificationText(update: ParsedStatementUpdate): string {
+  const amountFormatted = formatINR(update.dueAmount);
+  if (update.dueDateDay) {
+    return `Money Mate: ${update.instrumentName} bill ${amountFormatted} due on ${formatOrdinalDay(update.dueDateDay)} updated!`;
+  }
+  return `Money Mate: ${update.instrumentName} bill ${amountFormatted} updated!`;
 }
 
 export async function GET(request: Request) {
@@ -133,6 +144,17 @@ export async function POST(request: Request) {
     );
   }
 
+  if (isOtpMessage(smsText)) {
+    return NextResponse.json(
+      {
+        ok: true,
+        ignoredOtp: true,
+        notificationText: "",
+      },
+      { status: 200 },
+    );
+  }
+
   const sender =
     typeof body.sender === "string" && body.sender.trim()
       ? body.sender.trim()
@@ -143,6 +165,57 @@ export async function POST(request: Request) {
       const { state: cloudState } = await loadCloudState();
       const workingState = cloudState ?? createDefaultZeroState();
       const parsed = parseIndianFinanceSms(smsText, workingState);
+
+      if (parsed.ignoredUnlinkedAccount) {
+        return NextResponse.json(
+          {
+            ok: true,
+            cloudEnabled: true,
+            ignoredUnlinkedAccount: true,
+            notificationText: "",
+          },
+          { status: 200 },
+        );
+      }
+
+      if (parsed.statementUpdate) {
+        const eventId = generateId("stmt");
+        const nextState = applyStatementUpdateToCloudState(
+          workingState,
+          parsed.statementUpdate,
+        );
+        const saved = await saveCloudState(nextState);
+
+        await insertSmsEvent({
+          id: eventId,
+          smsText,
+          sender,
+          parsedTransaction: {
+            kind: "STATEMENT_UPDATE",
+            ...parsed.statementUpdate,
+          },
+          consumed: true,
+        });
+
+        const liveBalance = computeTotalLiquidBalance(nextState);
+        const notificationText = buildStatementNotificationText(
+          parsed.statementUpdate,
+        );
+
+        return NextResponse.json(
+          {
+            ok: true,
+            cloudEnabled: true,
+            eventId,
+            statementUpdated: true,
+            statementUpdate: parsed.statementUpdate,
+            liveBalance,
+            notificationText,
+            updatedAt: saved.updatedAt,
+          },
+          { status: 200 },
+        );
+      }
 
       if (!parsed.success || !parsed.transaction) {
         return NextResponse.json(
@@ -228,6 +301,41 @@ export async function POST(request: Request) {
 
   const catalogState = create10kDemoState();
   const parsed = parseIndianFinanceSms(smsText, catalogState);
+
+  if (parsed.ignoredUnlinkedAccount) {
+    return NextResponse.json(
+      {
+        ok: true,
+        cloudEnabled: false,
+        ignoredUnlinkedAccount: true,
+        notificationText: "",
+      },
+      { status: 200 },
+    );
+  }
+
+  if (parsed.statementUpdate) {
+    const updatedLocalState = applyStatementUpdateToCloudState(
+      catalogState,
+      parsed.statementUpdate,
+    );
+    const liveBalance = computeTotalLiquidBalance(updatedLocalState);
+    const notificationText = buildStatementNotificationText(
+      parsed.statementUpdate,
+    );
+
+    return NextResponse.json(
+      {
+        ok: true,
+        cloudEnabled: false,
+        statementUpdated: true,
+        statementUpdate: parsed.statementUpdate,
+        liveBalance,
+        notificationText,
+      },
+      { status: 200 },
+    );
+  }
 
   if (!parsed.success || !parsed.transaction) {
     return NextResponse.json(

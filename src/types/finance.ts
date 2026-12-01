@@ -43,6 +43,7 @@ export interface CreditCard {
   used: number;
   dueDateDay: number;
   billingCycleDay: number;
+  nextBillDueAmount?: number;
 }
 
 export interface BnplApp {

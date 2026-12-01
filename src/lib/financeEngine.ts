@@ -232,6 +232,57 @@ export function applyTransactionToInstruments(
 }
 
 /**
+ * Updates a Credit Card or BNPL app's upcoming bill due amount and due day
+ * from a statement/bill-due alert without altering bank balances or logging a spend.
+ */
+export function applyStatementUpdateToInstruments(
+  state: MoneyMateState,
+  update: {
+    instrumentType: "CC" | "BNPL";
+    instrumentId: string;
+    dueAmount: number;
+    dueDateDay?: number;
+  },
+): MoneyMateState {
+  const safeAmount = round2(Math.max(0, update.dueAmount));
+  const validDueDay =
+    update.dueDateDay !== undefined &&
+    Number.isInteger(update.dueDateDay) &&
+    update.dueDateDay >= 1 &&
+    update.dueDateDay <= 31
+      ? update.dueDateDay
+      : undefined;
+
+  if (update.instrumentType === "CC") {
+    return {
+      ...state,
+      creditCards: state.creditCards.map((card) =>
+        card.id === update.instrumentId
+          ? {
+              ...card,
+              nextBillDueAmount: safeAmount,
+              ...(validDueDay !== undefined ? { dueDateDay: validDueDay } : {}),
+            }
+          : card,
+      ),
+    };
+  }
+
+  return {
+    ...state,
+    bnplApps: state.bnplApps.map((app) =>
+      app.id === update.instrumentId
+        ? {
+            ...app,
+            activeEmiMonthly: safeAmount,
+            ...(validDueDay !== undefined ? { dueDateDay: validDueDay } : {}),
+          }
+        : app,
+    ),
+  };
+}
+
+/**
  * Computes the IST-aligned 30/31-day daily allowance grid and automatic unused rollover.
  */
 export function computeDailyAllowance(

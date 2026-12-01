@@ -1,4 +1,8 @@
-import { applyTransactionToInstruments } from "@/lib/financeEngine";
+import {
+  applyStatementUpdateToInstruments,
+  applyTransactionToInstruments,
+} from "@/lib/financeEngine";
+import type { ParsedStatementUpdate } from "@/lib/smsParser";
 import type { MoneyMateState, Transaction } from "@/types/finance";
 
 export const CLOUD_STATE_ROW_ID = "rounak_main";
@@ -137,7 +141,9 @@ export async function insertSmsEvent(event: {
   id: string;
   smsText: string;
   sender?: string;
-  parsedTransaction: Omit<Transaction, "id"> & { id?: string };
+  parsedTransaction:
+    | (Omit<Transaction, "id"> & { id?: string })
+    | Record<string, unknown>;
   consumed: boolean;
 }): Promise<CloudSmsEventRow | null> {
   const rows = await supabaseFetch<CloudSmsEventRow[]>("money_mate_sms_events", {
@@ -266,5 +272,20 @@ export function applyParsedSmsToCloudState(
     },
     transaction,
     applied: true,
+  };
+}
+
+/**
+ * Applies a parsed Credit Card or BNPL statement/bill-due update onto cloud state
+ * without deducting from any bank account or inserting a transaction.
+ */
+export function applyStatementUpdateToCloudState(
+  state: MoneyMateState,
+  statementUpdate: ParsedStatementUpdate,
+): MoneyMateState {
+  const updated = applyStatementUpdateToInstruments(state, statementUpdate);
+  return {
+    ...updated,
+    lastSyncedAt: new Date().toISOString(),
   };
 }

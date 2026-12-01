@@ -485,6 +485,22 @@ export function AccountsView() {
                   />
                 </div>
 
+                {(card.nextBillDueAmount ?? 0) > 0 ? (
+                  <div
+                    data-testid={`cc-next-bill-due-${card.id}`}
+                    className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-soft-black px-3 py-2 text-ivory-light"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-ivory-border/80">
+                      <CalendarClock className="h-3.5 w-3.5 text-burnt" />
+                      <span>Next Bill Due</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-xs font-bold text-ivory-light">
+                      {formatINR(card.nextBillDueAmount ?? 0)} •{" "}
+                      {formatOrdinalDay(card.dueDateDay)}
+                    </span>
+                  </div>
+                ) : null}
+
                 <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
                   <DeleteInstrumentControl
                     itemKey={`CC:${card.id}`}
@@ -634,14 +650,24 @@ export function AccountsView() {
                   </div>
 
                   {(app.activeEmiMonthly ?? 0) > 0 || app.note ? (
-                    <div className="mt-3 rounded-xl bg-soft-black px-3 py-2 text-ivory-light">
+                    <div
+                      data-testid={`bnpl-next-bill-due-${app.id}`}
+                      className="mt-3 rounded-xl bg-soft-black px-3 py-2 text-ivory-light"
+                    >
                       {(app.activeEmiMonthly ?? 0) > 0 ? (
-                        <p className="font-mono text-xs font-semibold text-ivory-light">
-                          Monthly EMI: {formatINR(app.activeEmiMonthly ?? 0)}/mo
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-ivory-border/80">
+                            <CalendarClock className="h-3.5 w-3.5 text-burnt" />
+                            <span>Next Bill Due</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-xs font-bold text-ivory-light">
+                            {formatINR(app.activeEmiMonthly ?? 0)} •{" "}
+                            {formatOrdinalDay(app.dueDateDay)}
+                          </span>
+                        </div>
                       ) : null}
                       {app.note ? (
-                        <p className="mt-0.5 text-[11px] text-ivory-border/75">
+                        <p className="mt-1 text-[11px] text-ivory-border/75">
                           {app.note}
                         </p>
                       ) : null}

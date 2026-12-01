@@ -49,7 +49,12 @@ export async function GET() {
       let modified = false;
 
       for (const event of unconsumedEvents) {
-        if (!event.parsed_transaction) continue;
+        if (
+          !event.parsed_transaction ||
+          typeof (event.parsed_transaction as { type?: unknown }).type !== "string"
+        ) {
+          continue;
+        }
         const result = applyParsedSmsToCloudState(
           workingState,
           event.parsed_transaction,
